@@ -5,6 +5,7 @@ import { engine, useEngineSnapshot } from '../../hooks/useEngine';
 import { computePeaks } from '../../lib/peaks';
 import { formatTime } from '../../lib/music';
 import { LoopIcon, PauseIcon, PlayIcon, StopIcon, WaveIcon } from '../ui/icons';
+import { ABSwitch } from './ABMonitor';
 
 const BLUE = '#2563EB';
 
@@ -133,6 +134,7 @@ export function WaveformView() {
   };
 
   const hasClip = snap.duration > 0;
+  const original = snap.monitor === 'original';
   const playing = snap.transport === 'playing';
 
   return (
@@ -153,6 +155,18 @@ export function WaveformView() {
           <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 text-aura-muted">
             <WaveIcon width={28} height={28} />
             <span className="text-sm">Carga, graba o genera una voz para empezar</span>
+          </div>
+        )}
+        {hasClip && (
+          <div
+            className="pointer-events-none absolute top-2 left-2 rounded-md px-2 py-1 font-mono text-[10px] font-semibold tracking-wider"
+            style={{
+              color: original ? '#10B981' : '#A78BFA',
+              background: original ? '#10B98119' : '#7C3AED22',
+              boxShadow: `inset 0 0 0 1px ${original ? '#10B98166' : '#7C3AED66'}`,
+            }}
+          >
+            {original ? 'A · ORIGINAL' : 'B · CON EFECTOS'}
           </div>
         )}
         {snap.analyzing && (
@@ -193,6 +207,7 @@ export function WaveformView() {
         >
           <LoopIcon width={16} height={16} /> Loop
         </button>
+        <ABSwitch compact />
         <div className="ml-auto text-right font-mono text-sm tabular">
           <span ref={timeRef} className="text-aura-text">
             00:00.00

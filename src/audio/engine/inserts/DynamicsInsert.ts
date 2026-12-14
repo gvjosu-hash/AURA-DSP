@@ -1,17 +1,23 @@
 import type { DynamicsParams } from '../../../types/audio';
+import { createNeutralCompressor } from '../compressorLatency';
 import { compressorAutoMakeupDb, dbToGain } from '../paramUtils';
 import { BaseInsert } from './BaseInsert';
 
 /**
  * Cleanup & dynamics:
  *
- *  in ─► HPF(12 dB/oct) ─┬─► LR4 low-pass ───────────────────────────────┬─► brightness cut ─► compressor ─► make-up ─► out
- *                        └─► LR4 high-pass ─► de-ess compressor ─► comp. ─┘   (peaking)         (vocal)
+ *  in ─► HPF(12 dB/oct) ─┬─► LR4 low-pass ─► neutral comp (align) ─────────┬─► brightness cut ─► compressor ─► make-up ─► out
+ *                        └─► LR4 high-pass ─► de-ess compressor ─► comp. ──┘   (peaking)         (vocal)
  *
  * The Linkwitz-Riley crossover sums flat, so with the de-esser idle the split is transparent. Only the
  * sibilant band (≥ deEsserHz) is compressed: a true split-band de-esser built from native nodes.
+ * Compressors add a fixed look-ahead delay, so the low band passes through a neutral compressor to stay
+ * phase-aligned with the high band, and the bypass path goes through two neutral compressors: the insert
+ * has the same latency (2 × look-ahead) whether it is on or off.
  */
 export class DynamicsInsert extends BaseInsert<DynamicsParams> {
+  /** Number of compressor look-aheads on every path through this insert. */
+  static readonly LOOKAHEAD_STAGES = 2;
   private readonly hpf: BiquadFilterNode;
   private readonly lp: BiquadFilterNode[];
   private readonly hp: BiquadFilterNode[];
@@ -45,9 +51,10 @@ export class DynamicsInsert extends BaseInsert<DynamicsParams> {
 
     const sum = this.node(ctx.createGain());
     this.input.connect(this.hpf);
-    this.hpf.connect(this.lp[0]).connect(this.lp[1]).connect(sum);
+    this.hpf.connect(this.lp[0]).connect(this.lp[1]).connect(this.node(createNeutralCompressor(ctx))).connect(sum);
     this.hpf.connect(this.hp[0]).connect(this.hp[1]).connect(this.deEss).connect(this.deEssComp).connect(sum);
     sum.connect(this.brightness).connect(this.comp).connect(this.compComp).connect(this.makeup).connect(this.wetPath);
+    this.delayBypassPath([createNeutralCompressor(ctx), createNeutralCompressor(ctx)]);
 
     this.applyParams(params);
   }

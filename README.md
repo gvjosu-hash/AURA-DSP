@@ -21,6 +21,7 @@ src/
 │   │   ├── timbre.worker.ts
 │   │   └── TimbreAnalyzer.ts  fachada (worker + fallback en hilo principal)
 │   ├── worklets/          Hilo de audio
+│   │   ├── DenoiseWorklet.ts         reducción de ruido STFT (perfil aprendido + Ephraim-Malah)
 │   │   ├── PitchCorrectorWorklet.ts  Módulo C: YIN + TD-PSOLA, latencia fija y compensada
 │   │   ├── RecorderWorklet.ts        captura sin pérdidas del micrófono
 │   │   └── *Protocol.ts              mensajes/constantes sin efectos secundarios
@@ -28,7 +29,8 @@ src/
 │       ├── AudioEngine.ts         fachada única para la UI (snapshot para useSyncExternalStore)
 │       ├── AudioTrackChannel.ts   canal de pista: clip → entrada → DSPChain → fader
 │       ├── DSPChain.ts            rack de inserts reordenable
-│       ├── inserts/               Pitch · Dynamics · Delay · Reverb (BaseInsert con bypass sin clics)
+│       ├── inserts/               Denoise · Pitch · Dynamics · Delay · Reverb (BaseInsert con bypass sin clics)
+│       ├── compressorLatency.ts   mide el look-ahead del DynamicsCompressor del navegador
 │       ├── AdaptiveSpaceChain.ts  Módulo D: timbre → parámetros (con explicación)
 │       ├── impulseResponse.ts     IR estéreo procedural (determinista)
 │       ├── MasterBus.ts           limitador de seguridad + analizadores
@@ -45,6 +47,9 @@ src/
 - **Sin fugas**: cada insert registra sus nodos y los desconecta en `dispose()`; las fuentes de un solo uso se liberan en `onended`; los worklets cierran su `MessagePort`.
 - **Compresores honestos**: se cancela la ganancia de compensación automática del `DynamicsCompressorNode` (spec: `(1/g)^0.6`), así el de-esser nunca realza sibilancia y el make-up es explícito.
 - **Afinación**: latencia fija (`pitchLatencySamples`, 2048 muestras ≤ 48 kHz); el bypass ocurre dentro del worklet para que la latencia no cambie y la exportación la compense con precisión de muestra.
+
+- **Comparación A/B**: cada pista tiene una rama "original" (la toma sin tocar) retrasada exactamente la latencia de la cadena; Original ↔ Con efectos cambia al instante y alineado a la muestra (atajo **B**, **Espacio** = play/pausa).
+- **Latencia exacta**: denoise (1280 muestras) + afinación (≥ 2048) + look-ahead de los compresores, medido en el navegador. Bypass de cualquier módulo no cambia la latencia; la exportación queda alineada a la muestra.
 
 ### Iconos PWA
 `NODE_PATH=$(npm root -g) node scripts/generate-icons.mjs` regenera los PNG desde `public/favicon.svg` (requiere Playwright instalado globalmente).

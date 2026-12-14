@@ -56,7 +56,7 @@ export class Transport {
     this.stopSources();
     const when = this.ctx.currentTime + 0.03;
     for (const t of this.tracks()) {
-      t.pitch.reset();
+      t.resetState();
       t.startSource(when, offset, this._loop);
     }
     this.startCtxTime = when;

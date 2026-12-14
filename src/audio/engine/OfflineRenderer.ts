@@ -1,18 +1,18 @@
 /**
  * Offline export: rebuilds the exact same AudioTrackChannel + MasterBus on an OfflineAudioContext,
- * renders faster than real time, compensates the pitch-corrector latency and encodes a WAV.
+ * renders faster than real time, compensates the fixed chain latency (denoise + pitch) and encodes a WAV.
  */
-import type { BitDepth, ChainParams } from '../../types/audio';
+import type { BitDepth, ChainParams, NoiseProfile } from '../../types/audio';
 import { AudioTrackChannel } from './AudioTrackChannel';
 import { delayTimeSec } from './inserts/DelayInsert';
 import { MasterBus } from './MasterBus';
 import { encodeWav } from './wavEncoder';
-import { pitchLatencySamples } from '../worklets/pitchProtocol';
 
 export interface ExportOptions {
   sampleRate?: number;
   bitDepth: BitDepth;
   bpm: number;
+  noiseProfile?: NoiseProfile | null;
 }
 
 export interface ExportResult {
@@ -36,13 +36,20 @@ function tailSeconds(p: ChainParams, bpm: number): number {
 export async function renderOffline(clip: AudioBuffer, params: ChainParams, opts: ExportOptions): Promise<ExportResult> {
   const sr = opts.sampleRate ?? 44100;
   const tail = tailSeconds(params, opts.bpm);
-  // Same formula the worklet uses at this rate.
-  const latency = pitchLatencySamples(sr);
-  const length = Math.ceil((clip.duration + tail) * sr) + latency;
+  // Fixed latency is independent of the content; the context length is grown by a safe upper bound.
+  const maxLatency = Math.ceil(0.25 * sr);
+  const length = Math.ceil((clip.duration + tail) * sr) + maxLatency;
 
   const ctx = new OfflineAudioContext({ numberOfChannels: 2, length, sampleRate: sr });
   const master = new MasterBus(ctx);
-  const track = await AudioTrackChannel.create(ctx, params, { report: false, bpm: opts.bpm, name: 'export' });
+  const track = await AudioTrackChannel.create(ctx, params, {
+    report: false,
+    bpm: opts.bpm,
+    name: 'export',
+    noiseProfile: opts.noiseProfile ?? null,
+  });
+  // Track latency + master limiter look-ahead.
+  const latency = track.latencySamples + MasterBus.LOOKAHEAD_STAGES * track.compressorLookahead;
   track.output.connect(master.input);
   track.setClip(clip);
   track.startSource(0, 0, false);

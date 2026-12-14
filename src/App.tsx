@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { computeAdaptiveParams } from './audio/engine/AdaptiveSpaceChain';
 import { DEFAULT_BPM, DEFAULT_PARAMS } from './audio/engine/defaults';
+import { ABSwitch, PlayAsButton, useTransportShortcuts } from './components/studio/ABMonitor';
+import { DenoiseModule } from './components/studio/DenoiseModule';
 import { DynamicsModule } from './components/studio/DynamicsModule';
 import { Header } from './components/studio/Header';
 import { Meters } from './components/studio/Meters';
@@ -16,7 +18,7 @@ import { CloseIcon } from './components/ui/icons';
 import { engine, useEngineSnapshot } from './hooks/useEngine';
 import type { BitDepth, ChainParams } from './types/audio';
 
-type Section = 'pitch' | 'dynamics' | 'delay' | 'reverb';
+type Section = 'denoise' | 'pitch' | 'dynamics' | 'delay' | 'reverb';
 
 export default function App() {
   const snap = useEngineSnapshot();
@@ -28,6 +30,7 @@ export default function App() {
   const [notice, setNotice] = useState<string | null>(null);
   const autoRef = useRef(autoAdjust);
   autoRef.current = autoAdjust;
+  useTransportShortcuts();
   const paramsRef = useRef(params);
   paramsRef.current = params;
 
@@ -100,6 +103,9 @@ export default function App() {
             />
           </div>
           <div className="order-6">
+            <DenoiseModule params={params.denoise} onChange={(p) => patch('denoise', p)} />
+          </div>
+          <div className="order-6">
             <DynamicsModule params={params.dynamics} onChange={(p) => patch('dynamics', p)} />
           </div>
         </div>
@@ -111,7 +117,16 @@ export default function App() {
             </ModuleCard>
           </div>
           <div className="order-3">
-            <ModuleCard title="Monitor" subtitle="Espectro de salida · VU entrada / salida" accent="violet">
+            <ModuleCard
+              title="Monitor"
+              subtitle={snap.monitor === 'original' ? 'Escuchando: original sin editar' : 'Escuchando: cadena con efectos'}
+              accent="violet"
+              right={<ABSwitch />}
+            >
+              <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-center">
+                <PlayAsButton mode="processed" label="Escuchar con efectos" className="sm:flex-1" />
+                <PlayAsButton mode="original" label="Escuchar original" className="sm:flex-1" />
+              </div>
               <div className="flex h-48 gap-3 sm:h-56">
                 <div className="min-w-0 flex-1">
                   <SpectrumView />
@@ -156,6 +171,10 @@ export default function App() {
           </div>
         </div>
 
+        <p className="order-9 hidden text-center font-mono text-[11px] text-aura-muted lg:col-span-12 lg:block">
+          Atajos: <span className="text-aura-text">Espacio</span> reproducir/pausa ·{' '}
+          <span className="text-aura-text">B</span> alternar original / con efectos
+        </p>
         <footer className="order-9 flex flex-wrap items-center justify-between gap-2 pt-2 pb-6 font-mono text-[11px] text-aura-muted lg:col-span-12">
           <span>
             Motor:{' '}

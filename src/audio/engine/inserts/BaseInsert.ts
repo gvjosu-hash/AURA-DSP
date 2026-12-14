@@ -49,6 +49,22 @@ export abstract class BaseInsert<P> implements DSPInsert<P> {
     return this._bypassed;
   }
 
+  /**
+   * Route the bypass path through `nodes` (e.g. neutral compressors) so bypassing an insert never
+   * changes its latency.
+   */
+  protected delayBypassPath(nodes: AudioNode[]): void {
+    if (!nodes.length) return;
+    this.input.disconnect(this.thru);
+    let prev: AudioNode = this.input;
+    for (const n of nodes) {
+      this.node(n);
+      prev.connect(n);
+      prev = n;
+    }
+    prev.connect(this.thru);
+  }
+
   /** Register a node for automatic disposal. */
   protected node<T extends AudioNode>(n: T): T {
     this.owned.push(n);

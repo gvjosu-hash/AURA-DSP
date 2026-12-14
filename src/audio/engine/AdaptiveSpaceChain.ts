@@ -25,6 +25,22 @@ export function computeAdaptiveParams(profile: TimbreProfile, base: ChainParams)
   const f0 = profile.f0Median > 0 ? profile.f0Median : 180;
   const f0Low = profile.f0Low > 0 ? profile.f0Low : f0 * 0.8;
 
+  // ── Noise reduction from the measured signal-to-noise ratio ──
+  const snr = profile.snrDb;
+  const denoise = {
+    ...base.denoise,
+    enabled: snr < 60,
+    reductionDb: round(clamp(30 - snr * 0.45, 6, 24)),
+    sensitivity: round(clamp(0.75 - (snr - 20) * 0.012, 0.3, 0.8), 0.05),
+  };
+  why.push(
+    denoise.enabled
+      ? `Ruido de fondo a ${profile.noiseFloorDb.toFixed(0)} dBFS (SNR ${snr.toFixed(0)} dB): reducción de ${denoise.reductionDb} dB${
+          profile.noise ? ' con perfil aprendido de las pausas' : ' en modo adaptativo'
+        }.`
+      : `Grabación limpia (SNR ${snr.toFixed(0)} dB): reducción de ruido desactivada.`,
+  );
+
   // ── High-pass: scales with F0, but always stays below the lowest sung fundamental ──
   const hpfHz = round(clamp(Math.min(60 + 0.3 * f0, 0.8 * f0Low), 70, 140));
   why.push(`HPF ${hpfHz} Hz: limpia rumble sin tocar la fundamental más grave (~${Math.round(f0Low)} Hz).`);
@@ -103,6 +119,7 @@ export function computeAdaptiveParams(profile: TimbreProfile, base: ChainParams)
     rationale: why,
     params: {
       ...base,
+      denoise,
       pitch,
       dynamics: {
         ...base.dynamics,

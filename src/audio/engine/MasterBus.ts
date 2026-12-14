@@ -5,6 +5,8 @@ import { compressorAutoMakeupDb, dbToGain } from './paramUtils';
  * Shared by real-time playback and offline export so both sound identical.
  */
 export class MasterBus {
+  /** Compressor look-ahead stages on the master path (the safety limiter). */
+  static readonly LOOKAHEAD_STAGES = 1;
   readonly input: GainNode;
   readonly output: GainNode;
   readonly meter: AnalyserNode;

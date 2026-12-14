@@ -4,7 +4,7 @@
  * Source-filter model: band-limited additive glottal source (−6 dB/oct after lip radiation) shaped by
  * vowel formants, with vibrato, portamento, breath noise and sibilant "s" bursts. The melody is in
  * C major but deliberately sung 25–45 cents off-pitch so pitch correction, the de-esser and the
- * analyser all have something to show. Fully deterministic and generated locally.
+ * analyser all have something to show. A light hiss + mains hum is added for the noise reducer. Fully deterministic and generated locally.
  */
 
 type Vowel = 'a' | 'e' | 'i' | 'o' | 'u';
@@ -158,5 +158,15 @@ export function synthesizeTestVoice(sampleRate: number): Float32Array<ArrayBuffe
   for (let i = 0; i < len; i++) peak = Math.max(peak, Math.abs(out[i]));
   const g = peak > 0 ? 0.708 / peak : 1;
   for (let i = 0; i < len; i++) out[i] *= g;
+
+  // Room tone so the noise reducer has something to remove: soft hiss (~−50 dBFS) + 50 Hz mains hum.
+  const hissRand = mulberry32(777);
+  let lp = 0;
+  for (let i = 0; i < len; i++) {
+    lp = 0.75 * lp + 0.25 * (hissRand() * 2 - 1);
+    const t = i / sampleRate;
+    const hum = 0.0016 * Math.sin(2 * Math.PI * 50 * t) + 0.0008 * Math.sin(2 * Math.PI * 150 * t + 0.4);
+    out[i] += lp * 0.009 + hum;
+  }
   return out;
 }

@@ -3,7 +3,8 @@
  * AudioTrackChannel, transport, recorder, metronome and analyser. Exposes an immutable snapshot for
  * React (useSyncExternalStore) plus direct analyser taps for 60 fps canvas drawing.
  */
-import type { BitDepth, ChainParams, PitchReadout, TimbreProfile } from '../../types/audio';
+import type { BitDepth, ChainParams, MonitorMode, PitchReadout, TimbreProfile } from '../../types/audio';
+import type { DenoiseReadout } from '../worklets/denoiseProtocol';
 import { TimbreAnalyzer } from '../analysis/TimbreAnalyzer';
 import { AudioTrackChannel } from './AudioTrackChannel';
 import { DEFAULT_BPM, DEFAULT_PARAMS } from './defaults';
@@ -32,6 +33,8 @@ export interface EngineSnapshot {
   countInBeat: number;
   exporting: boolean;
   sampleRate: number;
+  /** A/B monitor: untouched take vs processed chain. */
+  monitor: MonitorMode;
 }
 
 type AudioSessionNavigator = Navigator & { audioSession?: { type: string } };
@@ -60,6 +63,8 @@ export class AudioEngine {
 
   /** Live pitch readout written by the worklet (read by the UI in rAF, never triggers React renders). */
   readonly pitchReadout: PitchReadout = { detectedMidi: null, targetMidi: null, outputMidi: null, confidence: 0 };
+  /** Live noise-reduction readout (rAF-read). */
+  readonly denoiseReadout: DenoiseReadout = { reductionDb: 0, learned: false };
 
   private snap: EngineSnapshot = {
     status: 'idle',
@@ -75,6 +80,7 @@ export class AudioEngine {
     countInBeat: 0,
     exporting: false,
     sampleRate: 0,
+    monitor: 'processed',
   };
 
   // ── Store API (useSyncExternalStore) ──
@@ -105,9 +111,11 @@ export class AudioEngine {
     this.initPromise = (async () => {
       try {
         this.master = new MasterBus(ctx);
-        this.track = await AudioTrackChannel.create(ctx, this.params, { report: true, bpm: this.bpm });
+        this.track = await AudioTrackChannel.create(ctx, this.params, { report: true, bpm: this.bpm, abMonitor: true });
         this.track.output.connect(this.master.input);
+        this.track.setMonitor(this.snap.monitor);
         this.track.pitch.onReadout((r) => Object.assign(this.pitchReadout, r));
+        this.track.denoise.onReadout((r) => Object.assign(this.denoiseReadout, r));
         this.transport = new Transport(
           ctx,
           () => (this.track ? [this.track] : []),
@@ -157,6 +165,7 @@ export class AudioEngine {
     await this.init();
     this.transport?.stop();
     this.track?.setClip(buffer);
+    this.track?.setNoiseProfile(null);
     this.update({
       clipName: name,
       duration: buffer.duration,
@@ -166,6 +175,7 @@ export class AudioEngine {
     });
     try {
       const profile = await this.analyzer.analyze(buffer);
+      this.track?.setNoiseProfile(profile.noise);
       this.update({ profile, analyzing: false });
       return profile;
     } catch (err) {
@@ -176,6 +186,20 @@ export class AudioEngine {
 
   get clip(): AudioBuffer | null {
     return this.track?.clip ?? null;
+  }
+
+  // ── A/B monitor ──
+  setMonitor(mode: MonitorMode): void {
+    this.track?.setMonitor(mode);
+    if (this.snap.monitor !== mode) this.update({ monitor: mode });
+  }
+
+  /** Play (or keep playing) while listening to `mode`; toggles pause if already playing that mode. */
+  playAs(mode: MonitorMode): void {
+    const same = this.snap.monitor === mode;
+    this.setMonitor(mode);
+    if (this.snap.transport === 'playing' && same) this.pause();
+    else if (this.snap.transport !== 'playing') this.play();
   }
 
   // ── Transport ──
@@ -204,7 +228,11 @@ export class AudioEngine {
     if (!this.transport || !this.ctx) return 0;
     const pos = this.transport.position;
     if (this.transport.state !== 'playing') return pos;
-    const lat = (this.track?.latencySeconds ?? 0) + (this.ctx.outputLatency || this.ctx.baseLatency || 0);
+    const track = this.track;
+    const processing = track
+      ? (track.latencySamples + MasterBus.LOOKAHEAD_STAGES * track.compressorLookahead) / this.ctx.sampleRate
+      : 0;
+    const lat = processing + (this.ctx.outputLatency || this.ctx.baseLatency || 0);
     return Math.max(0, pos - lat);
   }
 
@@ -297,7 +325,12 @@ export class AudioEngine {
     if (!clip || this.snap.exporting) return null;
     this.update({ exporting: true });
     try {
-      const res = await renderOffline(clip, this.params, { bitDepth, bpm: this.bpm, sampleRate: 44100 });
+      const res = await renderOffline(clip, this.params, {
+        bitDepth,
+        bpm: this.bpm,
+        sampleRate: 44100,
+        noiseProfile: this.snap.profile?.noise ?? null,
+      });
       const base = (this.snap.clipName ?? 'aura').replace(/\.[^.]+$/, '');
       downloadBlob(res.blob, `${base}-aura-${bitDepth}bit.wav`);
       return res;

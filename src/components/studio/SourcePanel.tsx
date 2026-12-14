@@ -4,6 +4,7 @@ import { useAnimationFrame } from '../../hooks/useAnimationFrame';
 import { engine, useEngineSnapshot } from '../../hooks/useEngine';
 import { formatTime } from '../../lib/music';
 import { Button, ModuleCard, Toggle } from '../ui/controls';
+import { PlayAsButton } from './ABMonitor';
 import { MetronomeIcon, MicIcon, SparkIcon, SpinnerIcon, UploadIcon } from '../ui/icons';
 
 const ACCEPT = '.wav,.mp3,.ogg,.m4a,.aac,.flac,.webm,audio/*';
@@ -225,11 +226,17 @@ export function SourcePanel({ bpm, onBpm }: SourcePanelProps) {
         </div>
 
         {snap.clipName && (
-          <div className="flex items-center justify-between gap-2 rounded-lg bg-aura-bg/60 px-3 py-2 ring-1 ring-aura-border">
-            <span className="truncate text-sm">{snap.clipName}</span>
-            <span className="shrink-0 font-mono text-xs text-aura-muted">
-              {formatTime(snap.duration)} · {(snap.sampleRate / 1000).toFixed(1)}k
-            </span>
+          <div className="flex flex-col gap-2 rounded-xl bg-aura-bg/60 p-3 ring-1 ring-aura-mint/40">
+            <div className="flex items-center justify-between gap-2">
+              <span className="truncate text-sm">{snap.clipName}</span>
+              <span className="shrink-0 font-mono text-xs text-aura-muted">
+                {formatTime(snap.duration)} · {(snap.sampleRate / 1000).toFixed(1)}k
+              </span>
+            </div>
+            <PlayAsButton mode="original" label="Escuchar original (sin editar)" className="w-full" />
+            <p className="text-[11px] text-aura-muted">
+              La toma tal cual se cargó o grabó: sin limpieza, afinación ni efectos.
+            </p>
           </div>
         )}
       </div>

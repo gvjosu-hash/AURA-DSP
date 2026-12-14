@@ -31,6 +31,16 @@ export function scaleMask(key: number, scale: ScaleId): number {
 export type Tessitura = 'grave' | 'media' | 'aguda';
 export type Brightness = 'oscuro' | 'balanceado' | 'brillante';
 
+/**
+ * Background-noise power spectral density learned from the quietest frames of a take.
+ * Normalised per sample (|X|² / Σw²) so any FFT size / sample rate can re-map it by frequency.
+ */
+export interface NoiseProfile {
+  psd: Float32Array;
+  fftSize: number;
+  sampleRate: number;
+}
+
 export interface TimbreProfile {
   /** Seconds analysed. */
   duration: number;
@@ -62,6 +72,12 @@ export interface TimbreProfile {
   dynamicRangeDb: number;
   /** Peak − mean RMS (dB). */
   crestFactorDb: number;
+  /** RMS of the quietest frames (dBFS): background noise floor. */
+  noiseFloorDb: number;
+  /** rmsDb − noiseFloorDb. */
+  snrDb: number;
+  /** Learned noise spectrum, or null when the take has no usable pauses (denoiser then adapts on its own). */
+  noise: NoiseProfile | null;
   /** Best-matching key from the pitch-class histogram (Krumhansl-Schmuckler). */
   suggestedKey: KeyIndex;
   suggestedScale: ScaleId;
@@ -70,6 +86,14 @@ export interface TimbreProfile {
 }
 
 // ───────────────────────────── DSP parameters ─────────────────────────────
+
+export interface DenoiseParams {
+  enabled: boolean;
+  /** Maximum attenuation applied to noise-only bins (dB). */
+  reductionDb: number;
+  /** 0..1: how aggressively bins are classified as noise (over-subtraction). */
+  sensitivity: number;
+}
 
 export interface PitchParams {
   enabled: boolean;
@@ -135,6 +159,7 @@ export interface ReverbParams {
 export interface ChainParams {
   inputGainDb: number;
   outputGainDb: number;
+  denoise: DenoiseParams;
   pitch: PitchParams;
   dynamics: DynamicsParams;
   delay: DelayParams;
@@ -158,3 +183,6 @@ export interface MeterReading {
 }
 
 export type BitDepth = 16 | 24;
+
+/** What the monitor plays: the raw take or the processed chain (A/B comparison). */
+export type MonitorMode = 'original' | 'processed';

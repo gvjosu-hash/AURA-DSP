@@ -2,7 +2,7 @@
  * Pure, DOM-free implementation of the vocal timbre analysis.
  * Runs inside a Web Worker (timbre.worker.ts) but can also run on the main thread as a fallback.
  */
-import type { Brightness, KeyIndex, ScaleId, Tessitura, TimbreProfile } from '../../types/audio';
+import type { Brightness, KeyIndex, NoiseProfile, ScaleId, Tessitura, TimbreProfile } from '../../types/audio';
 import { FFT, hannWindow } from './fft';
 import { YinDetector, decimate } from './yin';
 
@@ -96,7 +96,11 @@ export function analyzeTimbre(channels: Float32Array[], sampleRate: number): Tim
   }
   let maxRmsDb = -200;
   for (let f = 0; f < frameCount; f++) maxRmsDb = Math.max(maxRmsDb, toDb(frameRms[f]));
-  const gateDb = Math.max(-62, maxRmsDb - 45);
+  // Activity gate: relative to the loudest frame AND clearly above the background-noise floor
+  // (10th percentile of non-silent frames), so room tone never counts as singing.
+  const nonSilent = Array.from(frameRms).filter((r) => r > 1e-6).map(toDb).sort((a, b) => a - b);
+  const floorGuess = nonSilent.length ? percentile(nonSilent, 10) : -120;
+  const gateDb = Math.max(-62, maxRmsDb - 45, Math.min(floorGuess + 10, maxRmsDb - 12));
 
   // ── Spectral + pitch analysis on active frames ──
   const fft = new FFT(FFT_SIZE);
@@ -248,6 +252,10 @@ export function analyzeTimbre(channels: Float32Array[], sampleRate: number): Tim
   const rmsDb = activeDb.length ? 10 * Math.log10(meanPow / activeDb.length) : -90;
   const peakDb = toDb(peak);
 
+  // ── Background noise: quietest non-digital-silence frames ──
+  const noiseStats = estimateNoise(x, frameRms, hop, sampleRate, fft, win, re, im);
+  const snrDb = rmsDb - noiseStats.floorDb;
+
   return {
     duration,
     sampleRate,
@@ -266,8 +274,54 @@ export function analyzeTimbre(channels: Float32Array[], sampleRate: number): Tim
     loudRmsDb: activeDb.length ? percentile(activeDb, 95) : -90,
     dynamicRangeDb: activeDb.length ? percentile(activeDb, 95) - percentile(activeDb, 10) : 0,
     crestFactorDb: peakDb - rmsDb,
+    noiseFloorDb: noiseStats.floorDb,
+    snrDb,
+    // A profile is only trustworthy if the quiet frames are clearly below the singing level.
+    noise: snrDb >= 12 ? noiseStats.profile : null,
     suggestedKey: bestKey as KeyIndex,
     suggestedScale: bestScale,
     keyConfidence,
   };
+}
+
+/**
+ * Learn the background-noise PSD from the quietest 10 % of frames (digital silence excluded).
+ * The PSD is normalised by Σw² so it can be re-mapped onto any FFT size.
+ */
+function estimateNoise(
+  x: Float32Array,
+  frameRms: Float64Array,
+  hop: number,
+  sampleRate: number,
+  fft: FFT,
+  win: Float64Array,
+  re: Float64Array,
+  im: Float64Array,
+): { floorDb: number; profile: NoiseProfile | null } {
+  const idx: number[] = [];
+  for (let f = 0; f < frameRms.length; f++) if (frameRms[f] > 1e-6) idx.push(f);
+  if (idx.length < 4) return { floorDb: -120, profile: null };
+  idx.sort((a, b) => frameRms[a] - frameRms[b]);
+  const take = idx.slice(0, Math.min(200, Math.max(4, Math.floor(idx.length * 0.1))));
+
+  let pow = 0;
+  for (const f of take) pow += frameRms[f] * frameRms[f];
+  const floorDb = toDb(Math.sqrt(pow / take.length));
+
+  const n = FFT_SIZE;
+  const bins = n / 2 + 1;
+  let sumW2 = 0;
+  for (let i = 0; i < n; i++) sumW2 += win[i] * win[i];
+  const psd = new Float32Array(bins);
+  for (const f of take) {
+    const s = f * hop;
+    for (let i = 0; i < n; i++) {
+      re[i] = x[s + i] * win[i];
+      im[i] = 0;
+    }
+    fft.transform(re, im);
+    for (let k = 0; k < bins; k++) psd[k] += (re[k] * re[k] + im[k] * im[k]) / sumW2;
+  }
+  for (let k = 0; k < bins; k++) psd[k] /= take.length;
+  return { floorDb, profile: { psd, fftSize: n, sampleRate } };
 }
