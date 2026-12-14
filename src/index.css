@@ -64,3 +64,12 @@
 .animate-aura-pulse {
   animation: aura-pulse 1.6s ease-in-out infinite;
 }
+
+/* FX rack: horizontal swipe row without a visible scrollbar */
+.no-scrollbar {
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+

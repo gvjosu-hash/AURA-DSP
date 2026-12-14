@@ -11,7 +11,7 @@ interface Props {
 }
 
 /** Background-noise reduction (spectral, profile learned from the take's pauses). */
-export function DenoiseModule({ params: p, onChange }: Props) {
+export function DenoiseModule({ params: p, onChange, bare }: Props & { bare?: boolean }) {
   const { profile } = useEngineSnapshot();
   const barRef = useRef<HTMLDivElement>(null);
   const txtRef = useRef<HTMLSpanElement>(null);
@@ -29,6 +29,7 @@ export function DenoiseModule({ params: p, onChange }: Props) {
 
   return (
     <ModuleCard
+      bare={bare}
       title="Reducción de Ruido"
       subtitle="Sustracción espectral · perfil aprendido del silencio"
       accent="blue"

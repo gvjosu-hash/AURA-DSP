@@ -17,7 +17,7 @@ const SCALE_OPTIONS = (Object.keys(SCALES) as ScaleId[]).map((id) => ({
 }));
 
 /** Módulo C: key/scale, retune speed, amount and the live "detected → corrected" readout. */
-export function PitchModule({ params, onChange }: PitchModuleProps) {
+export function PitchModule({ params, onChange, bare }: PitchModuleProps & { bare?: boolean }) {
   const detRef = useRef<HTMLSpanElement>(null);
   const tgtRef = useRef<HTMLSpanElement>(null);
   const centsRef = useRef<HTMLSpanElement>(null);
@@ -63,6 +63,7 @@ export function PitchModule({ params, onChange }: PitchModuleProps) {
 
   return (
     <ModuleCard
+      bare={bare}
       title="Afinación Vocal"
       subtitle="YIN + TD-PSOLA · en tiempo real en tu dispositivo"
       accent="blue"

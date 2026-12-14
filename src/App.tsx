@@ -2,13 +2,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { computeAdaptiveParams } from './audio/engine/AdaptiveSpaceChain';
 import { DEFAULT_BPM, DEFAULT_PARAMS } from './audio/engine/defaults';
 import { ABSwitch, PlayAsButton, useTransportShortcuts } from './components/studio/ABMonitor';
-import { DenoiseModule } from './components/studio/DenoiseModule';
-import { DynamicsModule } from './components/studio/DynamicsModule';
+import { EffectsRack } from './components/studio/EffectsRack';
 import { Header } from './components/studio/Header';
 import { Meters } from './components/studio/Meters';
-import { PitchModule } from './components/studio/PitchModule';
 import { SourcePanel } from './components/studio/SourcePanel';
-import { DelayModule, ReverbModule } from './components/studio/SpaceModules';
 import { SpectrumView } from './components/studio/SpectrumView';
 import { TimbreCard } from './components/studio/TimbreCard';
 import { WaveformView } from './components/studio/WaveformView';
@@ -102,18 +99,17 @@ export default function App() {
               rationale={rationale}
             />
           </div>
-          <div className="order-6">
-            <DenoiseModule params={params.denoise} onChange={(p) => patch('denoise', p)} />
-          </div>
-          <div className="order-6">
-            <DynamicsModule params={params.dynamics} onChange={(p) => patch('dynamics', p)} />
-          </div>
         </div>
 
         <div className="contents lg:col-span-8 lg:flex lg:flex-col lg:gap-4">
           <div className="order-2">
-            <ModuleCard title="Forma de Onda" subtitle={snap.clipName ?? 'Sin audio cargado'} accent="blue">
-              <WaveformView />
+            <ModuleCard title="Pista Vocal" subtitle={snap.clipName ?? 'Sin audio cargado'} accent="blue">
+              <div className="flex flex-col gap-5">
+                <WaveformView />
+                <div className="border-t border-aura-border/60 pt-4">
+                  <EffectsRack params={params} bpm={bpm} onPatch={patch} />
+                </div>
+              </div>
             </ModuleCard>
           </div>
           <div className="order-3">
@@ -159,15 +155,6 @@ export default function App() {
                 />
               </div>
             </ModuleCard>
-          </div>
-          <div className="order-5">
-            <PitchModule params={params.pitch} onChange={(p) => patch('pitch', p)} />
-          </div>
-          <div className="order-7">
-            <DelayModule params={params.delay} bpm={bpm} onChange={(p) => patch('delay', p)} />
-          </div>
-          <div className="order-8">
-            <ReverbModule params={params.reverb} onChange={(p) => patch('reverb', p)} />
           </div>
         </div>
 

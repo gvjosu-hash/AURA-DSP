@@ -147,11 +147,14 @@ interface ModuleCardProps {
   right?: ReactNode;
   children: ReactNode;
   className?: string;
+  /** Render only the controls (used inside the FX rack's configuration panel, which draws its own frame). */
+  bare?: boolean;
 }
 
 /** Hardware-style module: accent LED strip, title, optional power switch. */
-export function ModuleCard({ title, subtitle, accent = 'blue', enabled, onToggle, right, children, className = '' }: ModuleCardProps) {
+export function ModuleCard({ title, subtitle, accent = 'blue', enabled, onToggle, right, children, className = '', bare }: ModuleCardProps) {
   const on = enabled ?? true;
+  if (bare) return <div className={className}>{children}</div>;
   return (
     <section
       className={`relative overflow-hidden rounded-2xl border border-aura-border bg-aura-surface ${className}`}

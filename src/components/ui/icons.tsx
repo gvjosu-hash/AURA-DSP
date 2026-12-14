@@ -87,3 +87,46 @@ export const SpinnerIcon = (p: P) => (
     <path d="M21 12a9 9 0 1 1-6.2-8.6" />
   </svg>
 );
+
+// ── Effect glyphs (FX rack) ──
+export const NoiseIcon = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M3 12h2l1.5-3 2 6 2-8 2 10 2-7 1.5 4 1-2h4" opacity="0.45" />
+    <path d="M4 20L20 4" />
+  </svg>
+);
+export const TuneIcon = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M9 18V5l11-2v13" />
+    <circle cx="6" cy="18" r="3" />
+    <circle cx="17" cy="16" r="3" />
+  </svg>
+);
+export const DynamicsIcon = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M3 21L12 12" />
+    <path d="M12 12c3-1.5 6-2 9-2.5" />
+    <path d="M3 3v18h18" opacity="0.45" />
+  </svg>
+);
+export const DelayIcon = (p: P) => (
+  <svg {...base(p)}>
+    <circle cx="5" cy="12" r="2.5" fill="currentColor" />
+    <circle cx="12" cy="12" r="2" opacity="0.7" />
+    <circle cx="18.5" cy="12" r="1.5" opacity="0.4" />
+  </svg>
+);
+export const ReverbIcon = (p: P) => (
+  <svg {...base(p)}>
+    <circle cx="6" cy="12" r="1.8" fill="currentColor" />
+    <path d="M10 8a6 6 0 0 1 0 8" />
+    <path d="M13.5 5a10 10 0 0 1 0 14" opacity="0.7" />
+    <path d="M17 2.5a14 14 0 0 1 0 19" opacity="0.4" />
+  </svg>
+);
+export const PowerIcon = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M12 3v9" />
+    <path d="M6.3 6.3a8 8 0 1 0 11.4 0" />
+  </svg>
+);

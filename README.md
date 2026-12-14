@@ -51,5 +51,7 @@ src/
 - **Comparación A/B**: cada pista tiene una rama "original" (la toma sin tocar) retrasada exactamente la latencia de la cadena; Original ↔ Con efectos cambia al instante y alineado a la muestra (atajo **B**, **Espacio** = play/pausa).
 - **Latencia exacta**: denoise (1280 muestras) + afinación (≥ 2048) + look-ahead de los compresores, medido en el navegador. Bypass de cualquier módulo no cambia la latencia; la exportación queda alineada a la muestra.
 
+- **Rack de efectos táctil** (`components/studio/EffectsRack.tsx`, gramática en `lib/fxTap.ts`): círculos deslizables bajo la pista en orden de señal. 1 toque activa y abre la configuración · otro toque la cierra (el efecto sigue activo) · 2 toques seguidos lo desactivan. El anillo de cada círculo muestra la actividad en vivo (reducción de ruido, corrección de tono, compresión, mezcla).
+
 ### Iconos PWA
 `NODE_PATH=$(npm root -g) node scripts/generate-icons.mjs` regenera los PNG desde `public/favicon.svg` (requiere Playwright instalado globalmente).

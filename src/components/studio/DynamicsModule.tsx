@@ -35,9 +35,10 @@ function GRMeter({ label, read }: { label: string; read: () => number }) {
 }
 
 /** Módulo D.1: HPF, split-band de-esser and vocal compressor. */
-export function DynamicsModule({ params: p, onChange }: Props) {
+export function DynamicsModule({ params: p, onChange, bare }: Props & { bare?: boolean }) {
   return (
     <ModuleCard
+      bare={bare}
       title="Limpieza y Dinámica"
       subtitle="HPF · De-esser multibanda · Compresor vocal"
       accent="blue"

@@ -13,14 +13,17 @@ export function DelayModule({
   params: p,
   bpm,
   onChange,
+  bare,
 }: {
   params: DelayParams;
   bpm: number;
   onChange: (patch: Partial<DelayParams>) => void;
+  bare?: boolean;
 }) {
   const effectiveMs = delayTimeSec(p, bpm) * 1000;
   return (
     <ModuleCard
+      bare={bare}
       title="Delay Adaptativo"
       subtitle={`Sync ${bpm} BPM · filtro en la realimentación`}
       accent="violet"
@@ -104,12 +107,15 @@ export function DelayModule({
 export function ReverbModule({
   params: p,
   onChange,
+  bare,
 }: {
   params: ReverbParams;
   onChange: (patch: Partial<ReverbParams>) => void;
+  bare?: boolean;
 }) {
   return (
     <ModuleCard
+      bare={bare}
       title="Reverb Adaptativo"
       subtitle="IR estéreo generada en memoria · sin descargas"
       accent="violet"
