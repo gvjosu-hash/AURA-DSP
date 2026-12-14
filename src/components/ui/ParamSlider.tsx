@@ -2,6 +2,13 @@ import { useCallback, useId, useRef, type KeyboardEvent, type PointerEvent } fro
 
 export type Accent = 'blue' | 'violet' | 'mint' | 'rose';
 
+export const ACCENT_LIGHT_HEX: Record<Accent, string> = {
+  blue: '#60A5FA',
+  violet: '#A78BFA',
+  mint: '#34D399',
+  rose: '#FB7185',
+};
+
 export const ACCENT_HEX: Record<Accent, string> = {
   blue: '#2563EB',
   violet: '#7C3AED',
@@ -129,15 +136,17 @@ export function ParamSlider({
   const text = format ? format(value) : `${Number.isInteger(step) && step >= 1 ? value.toFixed(0) : value.toFixed(2)}`;
   const color = ACCENT_HEX[accent];
 
+  const light = ACCENT_LIGHT_HEX[accent];
+
   return (
-    <div className={`select-none ${disabled ? 'opacity-40' : ''}`}>
-      <div className="mb-1.5 flex items-baseline justify-between gap-2">
-        <label id={`${id}-l`} className="text-xs font-medium tracking-wide text-aura-muted uppercase">
+    <div className={`group/slider select-none ${disabled ? 'opacity-40' : ''}`}>
+      <div className="mb-1 flex items-baseline justify-between gap-2">
+        <label id={`${id}-l`} className="aura-label transition-colors group-hover/slider:text-aura-text">
           {label}
         </label>
         <span className="font-mono text-sm text-aura-text tabular">
           {text}
-          {unit && <span className="ml-0.5 text-xs text-aura-muted">{unit}</span>}
+          {unit && <span className="ml-0.5 text-[11px] text-aura-muted">{unit}</span>}
         </span>
       </div>
       <div
@@ -155,15 +164,37 @@ export function ParamSlider({
         onKeyDown={onKeyDown}
         className="relative flex h-9 cursor-pointer touch-none items-center rounded-lg"
       >
-        <div className="absolute inset-x-0 h-2 rounded-full bg-aura-bg ring-1 ring-aura-border" />
+        {/* Recessed groove */}
         <div
-          className="absolute left-0 h-2 rounded-full"
-          style={{ width: `${norm * 100}%`, background: `linear-gradient(90deg, ${color}66, ${color})` }}
+          className="absolute inset-x-0 h-[7px] rounded-full"
+          style={{ background: '#090c10', boxShadow: 'inset 0 1px 2px rgb(0 0 0 / 0.7), 0 1px 0 rgb(255 255 255 / 0.04)' }}
         />
+        {/* Scale ticks */}
+        <div className="pointer-events-none absolute inset-x-1 top-[calc(50%+7px)] flex justify-between" aria-hidden>
+          {Array.from({ length: 11 }, (_, i) => (
+            <span key={i} className={`w-px ${i % 5 === 0 ? 'h-1.5 bg-aura-border' : 'h-1 bg-aura-border/50'}`} />
+          ))}
+        </div>
+        {/* Fill */}
         <div
-          className="absolute h-6 w-6 -translate-x-1/2 rounded-full border-2 bg-aura-text shadow-lg"
-          style={{ left: `${norm * 100}%`, borderColor: color, boxShadow: `0 0 12px ${color}88` }}
+          className="absolute left-0 h-[7px] rounded-full"
+          style={{
+            width: `${norm * 100}%`,
+            background: `linear-gradient(90deg, ${color}40, ${color} 70%, ${light})`,
+            boxShadow: `0 0 12px -2px ${color}`,
+          }}
         />
+        {/* Thumb */}
+        <div
+          className="absolute h-[22px] w-[22px] -translate-x-1/2 rounded-full transition-transform duration-150 group-active/slider:scale-110"
+          style={{
+            left: `${norm * 100}%`,
+            background: 'radial-gradient(circle at 35% 30%, #ffffff, #dfe6ef 55%, #9aa7b8)',
+            boxShadow: `0 2px 6px rgb(0 0 0 / 0.6), 0 0 0 3px ${color}55, 0 0 16px ${color}88`,
+          }}
+        >
+          <span className="absolute inset-[7px] rounded-full" style={{ background: color, boxShadow: `0 0 6px ${color}` }} />
+        </div>
       </div>
     </div>
   );

@@ -106,7 +106,11 @@ export default function App() {
             <ModuleCard title="Pista Vocal" subtitle={snap.clipName ?? 'Sin audio cargado'} accent="blue">
               <div className="flex flex-col gap-5">
                 <WaveformView />
-                <div className="border-t border-aura-border/60 pt-4">
+                <div className="relative pt-4">
+                  <div
+                    className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-aura-border to-transparent"
+                    aria-hidden
+                  />
                   <EffectsRack params={params} bpm={bpm} onPatch={patch} />
                 </div>
               </div>
@@ -162,7 +166,7 @@ export default function App() {
           Atajos: <span className="text-aura-text">Espacio</span> reproducir/pausa ·{' '}
           <span className="text-aura-text">B</span> alternar original / con efectos
         </p>
-        <footer className="order-9 flex flex-wrap items-center justify-between gap-2 pt-2 pb-6 font-mono text-[11px] text-aura-muted lg:col-span-12">
+        <footer className="order-9 flex flex-wrap items-center justify-between gap-2 border-t border-aura-border/50 pt-4 pb-6 font-mono text-[11px] text-aura-muted lg:col-span-12">
           <span>
             Motor:{' '}
             <span className={snap.status === 'ready' ? 'text-aura-mint' : snap.status === 'error' ? 'text-aura-rose' : ''}>
@@ -179,9 +183,9 @@ export default function App() {
         {snap.error && (
           <div
             role="alert"
-            className="pointer-events-auto flex max-w-md items-start gap-3 rounded-xl bg-aura-surface px-4 py-3 text-sm shadow-2xl ring-1 ring-aura-rose/60"
+            className="aura-rise pointer-events-auto flex max-w-md items-start gap-3 rounded-2xl bg-aura-surface/90 px-4 py-3 text-sm shadow-[0_20px_50px_-12px_#000,0_0_30px_-12px_#F43F5E] ring-1 ring-aura-rose/60 backdrop-blur-xl"
           >
-            <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-aura-rose" />
+            <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-aura-rose shadow-[0_0_8px_#F43F5E]" />
             <span className="flex-1">{snap.error}</span>
             <button type="button" onClick={() => engine.clearError()} aria-label="Cerrar" className="text-aura-muted">
               <CloseIcon width={16} height={16} />
@@ -191,9 +195,9 @@ export default function App() {
         {notice && (
           <div
             role="status"
-            className="pointer-events-auto flex max-w-md items-center gap-3 rounded-xl bg-aura-surface px-4 py-3 font-mono text-xs shadow-2xl ring-1 ring-aura-mint/60"
+            className="aura-rise pointer-events-auto flex max-w-md items-center gap-3 rounded-2xl bg-aura-surface/90 px-4 py-3 font-mono text-xs shadow-[0_20px_50px_-12px_#000,0_0_30px_-12px_#10B981] ring-1 ring-aura-mint/60 backdrop-blur-xl"
           >
-            <span className="h-2 w-2 shrink-0 rounded-full bg-aura-mint" />
+            <span className="h-2 w-2 shrink-0 rounded-full bg-aura-mint shadow-[0_0_8px_#10B981]" />
             {notice}
           </div>
         )}

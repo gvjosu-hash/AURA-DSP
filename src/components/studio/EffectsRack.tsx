@@ -13,7 +13,7 @@ import {
   ReverbIcon,
   TuneIcon,
 } from '../ui/icons';
-import { ACCENT_HEX, type Accent } from '../ui/ParamSlider';
+import { ACCENT_HEX, ACCENT_LIGHT_HEX, type Accent } from '../ui/ParamSlider';
 import { DenoiseModule } from './DenoiseModule';
 import { DynamicsModule } from './DynamicsModule';
 import { PitchModule } from './PitchModule';
@@ -161,7 +161,10 @@ export function EffectsRack({ params, bpm, onPatch }: EffectsRackProps) {
   return (
     <div className="flex flex-col gap-3">
       <div className="flex items-baseline justify-between gap-2">
-        <span className="text-xs font-medium tracking-wide text-aura-muted uppercase">Cadena de efectos</span>
+        <span className="aura-label flex items-center gap-2">
+          <span className="h-px w-3 bg-gradient-to-r from-transparent to-aura-muted/60" aria-hidden />
+          Cadena de efectos
+        </span>
         <span className="text-right text-[11px] text-aura-muted">
           <span className="text-aura-text">1 toque</span> activa/abre · <span className="text-aura-text">2 toques</span>{' '}
           desactiva
@@ -184,8 +187,11 @@ export function EffectsRack({ params, bpm, onPatch }: EffectsRackProps) {
               <div key={d.id} className="flex shrink-0 snap-start items-start">
                 {i > 0 && (
                   <div
-                    className="mt-[38px] mr-3 h-px w-4 sm:mr-5 sm:w-6"
-                    style={{ background: on ? `${color}aa` : '#30363D' }}
+                    className="mt-[37px] mr-3 h-[3px] w-4 rounded-full sm:mr-5 sm:w-6"
+                    style={{
+                      background: on ? `linear-gradient(90deg, ${color}44, ${color})` : '#30363D',
+                      boxShadow: on ? `0 0 8px ${color}88` : 'none',
+                    }}
                     aria-hidden
                   />
                 )}
@@ -207,18 +213,37 @@ export function EffectsRack({ params, bpm, onPatch }: EffectsRackProps) {
                     className={`relative flex h-[76px] w-[76px] touch-manipulation items-center justify-center rounded-full transition-[transform,box-shadow,background] duration-200 select-none`}
                     style={{
                       background: on
-                        ? `radial-gradient(circle at 50% 35%, ${color}40, ${color}12 60%, #0E1117 100%)`
-                        : 'radial-gradient(circle at 50% 35%, #1C222B, #0E1117)',
-                      boxShadow: isOpen
-                        ? `0 0 0 2px #0E1117, 0 0 0 4px ${color}, 0 0 28px -4px ${color}`
-                        : on
-                          ? `0 0 22px -8px ${color}`
-                          : 'inset 0 0 0 1px #30363D',
+                        ? `radial-gradient(circle at 50% 30%, ${color}55, ${color}18 55%, #0B0E13 100%)`
+                        : 'radial-gradient(circle at 50% 30%, #252C37, #12161D 70%, #0B0E13)',
+                      boxShadow: [
+                        'inset 0 1px 0 rgb(255 255 255 / 0.08)',
+                        'inset 0 -6px 14px rgb(0 0 0 / 0.45)',
+                        isOpen
+                          ? `0 0 0 2px #0E1117, 0 0 0 4px ${color}, 0 0 34px -4px ${color}`
+                          : on
+                            ? `0 0 0 1px ${color}55, 0 10px 28px -10px ${color}`
+                            : '0 0 0 1px #30363D, 0 8px 18px -10px #000',
+                      ].join(', '),
                     }}
                   >
                     {/* Activity ring */}
                     <svg className="pointer-events-none absolute inset-0 -rotate-90" viewBox="0 0 76 76" aria-hidden>
-                      <circle cx="38" cy="38" r={RING_R} fill="none" stroke={on ? `${color}33` : '#30363D'} strokeWidth="3" />
+                      <defs>
+                        <linearGradient id={`fx-ring-${d.id}`} x1="0" y1="0" x2="1" y2="1">
+                          <stop offset="0" stopColor={ACCENT_LIGHT_HEX[d.accent]} />
+                          <stop offset="1" stopColor={color} />
+                        </linearGradient>
+                      </defs>
+                      {/* Tick dial */}
+                      <circle
+                        cx="38"
+                        cy="38"
+                        r={RING_R}
+                        fill="none"
+                        stroke={on ? `${color}30` : '#2A313B'}
+                        strokeWidth="3"
+                        strokeDasharray={`1.2 ${(RING_C / 36 - 1.2).toFixed(3)}`}
+                      />
                       <circle
                         ref={(el) => {
                           ringRefs.current[d.id] = el;
@@ -227,30 +252,65 @@ export function EffectsRack({ params, bpm, onPatch }: EffectsRackProps) {
                         cy="38"
                         r={RING_R}
                         fill="none"
-                        stroke={color}
-                        strokeWidth="3"
+                        stroke={`url(#fx-ring-${d.id})`}
+                        strokeWidth="3.5"
                         strokeLinecap="round"
                         strokeDasharray={RING_C}
                         strokeDashoffset={RING_C}
-                        style={{ opacity: on ? 1 : 0 }}
+                        style={{ opacity: on ? 1 : 0, filter: `drop-shadow(0 0 3px ${color})` }}
                       />
                     </svg>
-                    <span style={{ color: on ? color : '#94A3B8', opacity: on ? 1 : 0.6 }}>{d.icon}</span>
+                    {/* Glass face */}
+                    <span
+                      className="pointer-events-none absolute inset-[9px] rounded-full"
+                      style={{
+                        background: 'linear-gradient(180deg, rgb(255 255 255 / 0.07), rgb(255 255 255 / 0) 55%)',
+                        boxShadow: 'inset 0 0 0 1px rgb(255 255 255 / 0.04)',
+                      }}
+                      aria-hidden
+                    />
+                    <span
+                      className="relative transition-[color,opacity,filter] duration-200"
+                      style={{
+                        color: on ? ACCENT_LIGHT_HEX[d.accent] : '#94A3B8',
+                        opacity: on ? 1 : 0.55,
+                        filter: on ? `drop-shadow(0 0 6px ${color})` : 'none',
+                      }}
+                    >
+                      {d.icon}
+                    </span>
                     {/* State LED */}
                     <span
                       className="absolute top-1.5 right-1.5 h-2 w-2 rounded-full"
-                      style={{ background: on ? '#10B981' : '#30363D', boxShadow: on ? '0 0 6px #10B981' : 'none' }}
+                      style={{
+                        background: on ? 'radial-gradient(circle at 35% 35%, #A7F3D0, #10B981 70%)' : '#2A313B',
+                        boxShadow: on ? '0 0 8px #10B981, 0 0 0 1.5px #0E1117' : 'inset 0 1px 1px #000, 0 0 0 1.5px #0E1117',
+                      }}
                       aria-hidden
                     />
                   </button>
                   <span className={`text-xs font-semibold ${on ? 'text-aura-text' : 'text-aura-muted'}`}>{d.label}</span>
-                  <span className="font-mono text-[10px] text-aura-muted tabular">{on ? d.value : 'OFF'}</span>
-                  {isOpen && <span className="h-1 w-6 rounded-full" style={{ background: color }} aria-hidden />}
+                  <span
+                    className="rounded px-1.5 py-px font-mono text-[10px] tabular"
+                    style={{
+                      color: on ? ACCENT_LIGHT_HEX[d.accent] : '#64748B',
+                      background: on ? `${color}14` : 'transparent',
+                    }}
+                  >
+                    {on ? d.value : 'OFF'}
+                  </span>
+                  {isOpen && (
+                    <span
+                      className="h-1 w-7 rounded-full"
+                      style={{ background: `linear-gradient(90deg, ${ACCENT_LIGHT_HEX[d.accent]}, ${color})`, boxShadow: `0 0 8px ${color}` }}
+                      aria-hidden
+                    />
+                  )}
                 </div>
               </div>
             );
           })}
-          <div className="mt-[38px] h-px w-4 shrink-0 bg-aura-border sm:w-6" aria-hidden />
+          <div className="mt-[37px] h-[3px] w-4 shrink-0 rounded-full bg-aura-border sm:w-6" aria-hidden />
           <FlowTag label="OUT" />
         </div>
         {/* Edge fades hint that the row scrolls */}
@@ -268,10 +328,22 @@ export function EffectsRack({ params, bpm, onPatch }: EffectsRackProps) {
           {openDef && (
             <section
               aria-label={`Configuración: ${openDef.label}`}
-              className="rounded-2xl bg-aura-bg/60 ring-1"
-              style={{ ['--tw-ring-color' as string]: `${ACCENT_HEX[openDef.accent]}66` }}
+              className="aura-screen relative overflow-hidden rounded-2xl"
+              style={{
+                boxShadow: `inset 0 0 0 1px ${ACCENT_HEX[openDef.accent]}55, 0 18px 40px -24px ${ACCENT_HEX[openDef.accent]}`,
+              }}
             >
-              <header className="flex items-center justify-between gap-3 border-b border-aura-border/60 px-4 py-3">
+              <div
+                className="pointer-events-none absolute inset-x-0 top-0 h-px"
+                style={{ background: `linear-gradient(90deg, transparent, ${ACCENT_LIGHT_HEX[openDef.accent]}, transparent)` }}
+                aria-hidden
+              />
+              <div
+                className="pointer-events-none absolute -top-16 left-1/2 h-32 w-2/3 -translate-x-1/2 rounded-full blur-3xl"
+                style={{ background: `${ACCENT_HEX[openDef.accent]}22` }}
+                aria-hidden
+              />
+              <header className="relative flex items-center justify-between gap-3 border-b border-aura-border/60 px-4 py-3">
                 <div className="min-w-0">
                   <h3 className="font-display flex items-center gap-2 text-base font-bold">
                     <span
@@ -289,7 +361,7 @@ export function EffectsRack({ params, bpm, onPatch }: EffectsRackProps) {
                       onPatch(openDef.id, { enabled: false } as Partial<ChainParams[FxId]>);
                       setOpen(null);
                     }}
-                    className="inline-flex h-9 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold text-aura-muted ring-1 ring-aura-border hover:text-aura-rose"
+                    className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-gradient-to-b from-[#222936] to-[#1a2029] px-3 text-xs font-semibold text-aura-muted ring-1 ring-aura-border transition hover:text-aura-rose hover:ring-aura-rose/50"
                   >
                     <PowerIcon width={14} height={14} /> Apagar
                   </button>
@@ -297,13 +369,13 @@ export function EffectsRack({ params, bpm, onPatch }: EffectsRackProps) {
                     type="button"
                     onClick={() => setOpen(null)}
                     aria-label="Cerrar configuración"
-                    className="flex h-9 w-9 items-center justify-center rounded-lg text-aura-muted ring-1 ring-aura-border hover:text-aura-text"
+                    className="flex h-9 w-9 items-center justify-center rounded-lg bg-gradient-to-b from-[#222936] to-[#1a2029] text-aura-muted ring-1 ring-aura-border transition hover:text-aura-text"
                   >
                     <CloseIcon width={16} height={16} />
                   </button>
                 </div>
               </header>
-              <div className="p-4 sm:p-5">{openDef.panel}</div>
+              <div className="relative p-4 sm:p-5">{openDef.panel}</div>
             </section>
           )}
         </div>
@@ -314,7 +386,8 @@ export function EffectsRack({ params, bpm, onPatch }: EffectsRackProps) {
 
 function FlowTag({ label }: { label: string }) {
   return (
-    <div className="mt-[28px] flex h-5 shrink-0 items-center rounded-md bg-aura-bg px-1.5 font-mono text-[9px] font-semibold tracking-wider text-aura-muted ring-1 ring-aura-border">
+    <div className="aura-screen mt-[28px] flex h-5 shrink-0 items-center gap-1 rounded-md px-1.5 font-mono text-[9px] font-semibold tracking-wider text-aura-muted">
+      <span className="h-1 w-1 rounded-full bg-aura-muted/70" aria-hidden />
       {label}
     </div>
   );

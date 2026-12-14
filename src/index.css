@@ -73,3 +73,101 @@
   display: none;
 }
 
+
+/* ───────────────────────── Visual layer (v2) ───────────────────────── */
+
+/* Ambient studio lighting: soft blue/violet glows + a faint dot grid, fixed behind the UI. */
+body {
+  background-color: var(--color-aura-bg);
+  background-image:
+    radial-gradient(60rem 40rem at 10% -10%, rgb(37 99 235 / 0.13), transparent 60%),
+    radial-gradient(50rem 36rem at 95% 0%, rgb(124 58 237 / 0.12), transparent 60%),
+    radial-gradient(40rem 30rem at 50% 110%, rgb(16 185 129 / 0.05), transparent 60%);
+  background-attachment: fixed;
+}
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: -1;
+  background-image: radial-gradient(rgb(148 163 184 / 0.07) 1px, transparent 1px);
+  background-size: 22px 22px;
+  mask-image: linear-gradient(to bottom, black, transparent 85%);
+}
+
+/* Hardware panel: layered surface, top bevel highlight, soft drop shadow. */
+.aura-card {
+  background: linear-gradient(180deg, #181e27 0%, #161b22 38%, #131820 100%);
+  border: 1px solid var(--color-aura-border);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.045),
+    0 1px 2px rgb(0 0 0 / 0.4),
+    0 24px 48px -28px rgb(0 0 0 / 0.75);
+}
+
+/* Recessed screen (canvas displays, readouts). */
+.aura-screen {
+  background:
+    linear-gradient(180deg, rgb(255 255 255 / 0.015), transparent 40%),
+    #0b0e13;
+  box-shadow:
+    inset 0 2px 10px rgb(0 0 0 / 0.55),
+    inset 0 0 0 1px var(--color-aura-border);
+}
+
+/* Section micro-label */
+.aura-label {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--color-aura-muted);
+}
+
+@keyframes aura-rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.aura-rise {
+  animation: aura-rise 520ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+@keyframes aura-ring {
+  0% {
+    transform: scale(1);
+    opacity: 0.55;
+  }
+  100% {
+    transform: scale(1.7);
+    opacity: 0;
+  }
+}
+.aura-ring {
+  animation: aura-ring 1.6s cubic-bezier(0.2, 0.7, 0.3, 1) infinite;
+}
+
+@keyframes aura-spin-slow {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.aura-spin-slow {
+  animation: aura-spin-slow 9s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .aura-rise,
+  .aura-ring,
+  .aura-spin-slow,
+  .animate-aura-pulse {
+    animation: none !important;
+  }
+}

@@ -29,34 +29,67 @@ function readLevels(an: AnalyserNode, buf: Float32Array<ArrayBuffer>): [number, 
   return [pk, Math.sqrt(sum / buf.length)];
 }
 
+const SEG = 3; // CSS px per LED segment (incl. 1 px gap)
+
+function segColor(db: number, lit: boolean): string {
+  if (db > -1) return lit ? '#F43F5E' : 'rgba(244,63,94,0.12)';
+  if (db > -9) return lit ? '#FBBF24' : 'rgba(251,191,36,0.10)';
+  return lit ? '#10B981' : 'rgba(16,185,129,0.09)';
+}
+
 function drawBar(g: CanvasRenderingContext2D, x: number, w: number, h: number, st: MeterState) {
-  // Track
-  g.fillStyle = '#0E1117';
-  g.fillRect(x, 0, w, h - 16);
   const barH = h - 16;
-  // Gradient fill: mint → amber → rose near 0 dBFS
-  const grad = g.createLinearGradient(0, barH, 0, 0);
-  grad.addColorStop(0, '#10B981');
-  grad.addColorStop(norm(-12), '#10B981');
-  grad.addColorStop(norm(-6), '#EAB308');
-  grad.addColorStop(norm(-1), '#F43F5E');
-  grad.addColorStop(1, '#F43F5E');
-  const rh = norm(st.rms) * barH;
-  g.fillStyle = grad;
-  g.fillRect(x, barH - rh, w, rh);
-  // Peak hold
-  const py = barH - norm(st.peak) * barH;
-  g.fillStyle = st.peak > -1 ? '#F43F5E' : '#F8FAFC';
-  g.fillRect(x, Math.max(0, py - 1), w, 2);
+  // Recessed track
+  g.fillStyle = '#0A0D12';
+  g.beginPath();
+  g.roundRect(x - 2, -1, w + 4, barH + 3, 4);
+  g.fill();
+  g.strokeStyle = 'rgba(48,54,61,0.9)';
+  g.lineWidth = 1;
+  g.stroke();
+
+  const n = Math.floor(barH / SEG);
+  const level = norm(st.rms) * n;
+  const peakSeg = Math.round(norm(st.peak) * n);
+  for (let i = 0; i < n; i++) {
+    const db = MIN_DB + ((i + 0.5) / n) * (MAX_DB - MIN_DB);
+    const y = barH - (i + 1) * SEG + 1;
+    const lit = i < level;
+    g.fillStyle = segColor(db, lit);
+    g.fillRect(x, y, w, SEG - 1);
+  }
+  // Glow on the lit column
+  if (level > 0) {
+    const top = barH - level * SEG;
+    const glow = g.createLinearGradient(0, barH, 0, top);
+    glow.addColorStop(0, 'rgba(16,185,129,0)');
+    glow.addColorStop(1, st.rms > -9 ? 'rgba(251,191,36,0.25)' : 'rgba(16,185,129,0.22)');
+    g.fillStyle = glow;
+    g.fillRect(x - 2, top, w + 4, barH - top);
+  }
+  // Peak-hold segment
+  if (peakSeg > 0 && st.peak > MIN_DB) {
+    const y = barH - Math.min(n, peakSeg) * SEG + 1;
+    g.fillStyle = st.peak > -1 ? '#FB7185' : '#F8FAFC';
+    g.shadowColor = st.peak > -1 ? '#F43F5E' : '#F8FAFC';
+    g.shadowBlur = 6;
+    g.fillRect(x, y, w, SEG - 1);
+    g.shadowBlur = 0;
+  }
   // Clip LED
   const clip = performance.now() < st.clipUntil;
-  g.fillStyle = clip ? '#F43F5E' : '#30363D';
+  const cx = x + w / 2;
+  const cy = h - 7;
+  const led = g.createRadialGradient(cx - 1, cy - 1, 0.5, cx, cy, 4.5);
+  led.addColorStop(0, clip ? '#FFE4E6' : '#3B4350');
+  led.addColorStop(1, clip ? '#F43F5E' : '#1C222B');
+  g.fillStyle = led;
   g.beginPath();
-  g.arc(x + w / 2, h - 7, 4, 0, Math.PI * 2);
+  g.arc(cx, cy, 4, 0, Math.PI * 2);
   g.fill();
   if (clip) {
     g.shadowColor = '#F43F5E';
-    g.shadowBlur = 8;
+    g.shadowBlur = 10;
     g.fill();
     g.shadowBlur = 0;
   }
@@ -104,8 +137,8 @@ export function Meters({ compact = false }: { compact?: boolean }) {
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.clearRect(0, 0, w, h);
     const scaleW = 22;
-    const barW = Math.min(18, (w - scaleW - 12) / 2);
-    const gap = 8;
+    const barW = Math.min(14, (w - scaleW - 16) / 2);
+    const gap = 9;
     const x0 = scaleW + 4;
     const barH = h - 16;
     // dB scale
@@ -113,10 +146,10 @@ export function Meters({ compact = false }: { compact?: boolean }) {
     g.textAlign = 'right';
     for (const db of [0, -6, -12, -24, -36, -48]) {
       const y = barH - norm(db) * barH;
-      g.fillStyle = '#94A3B8';
-      g.fillText(String(db), scaleW, y + 3);
+      g.fillStyle = db === 0 ? '#FB7185' : '#64748B';
+      g.fillText(String(db), scaleW - 2, y + 3);
       g.fillStyle = '#30363D';
-      g.fillRect(x0 - 3, Math.round(y), 2, 1);
+      g.fillRect(x0 - 6, Math.round(y), 3, 1);
     }
     drawBar(g, x0, barW, h, st.current[0]);
     drawBar(g, x0 + barW + gap, barW, h, st.current[1]);
@@ -124,17 +157,17 @@ export function Meters({ compact = false }: { compact?: boolean }) {
 
   return (
     <div className="flex h-full flex-col items-center gap-1">
-      <canvas ref={canvasRef} className={`w-[72px] ${compact ? 'h-28' : 'h-full min-h-40'}`} aria-label="Medidores de entrada y salida" role="img" />
-      <div className="grid w-[72px] grid-cols-2 pl-[22px] text-center font-mono text-[9px] leading-tight text-aura-muted">
-        <div>
+      <canvas ref={canvasRef} className={`w-[84px] ${compact ? 'h-28' : 'h-full min-h-40'}`} aria-label="Medidores de entrada y salida" role="img" />
+      <div className="grid w-[84px] grid-cols-2 gap-1 pl-[20px] text-center font-mono text-[8px] leading-tight tracking-wider text-aura-muted">
+        <div className="aura-screen rounded-md py-0.5">
           IN
           <br />
-          <span ref={inText} className="text-aura-text">-∞</span>
+          <span ref={inText} className="text-[9px] text-aura-text tabular">-∞</span>
         </div>
-        <div>
+        <div className="aura-screen rounded-md py-0.5">
           OUT
           <br />
-          <span ref={outText} className="text-aura-text">-∞</span>
+          <span ref={outText} className="text-[9px] text-aura-text tabular">-∞</span>
         </div>
       </div>
     </div>

@@ -1,7 +1,16 @@
-/** Min/max envelope of an AudioBuffer for `columns` pixels (interleaved [min0,max0,min1,max1,…]). */
-export function computePeaks(buffer: AudioBuffer, columns: number): Float32Array {
+export interface Envelope {
+  min: Float32Array;
+  max: Float32Array;
+  rms: Float32Array;
+  columns: number;
+}
+
+/** Min / max / RMS envelope of an AudioBuffer for `columns` pixels (visual only). */
+export function computeEnvelope(buffer: AudioBuffer, columns: number): Envelope {
   const cols = Math.max(1, Math.floor(columns));
-  const out = new Float32Array(cols * 2);
+  const min = new Float32Array(cols);
+  const max = new Float32Array(cols);
+  const rms = new Float32Array(cols);
   const chans = Math.min(2, buffer.numberOfChannels);
   const data = Array.from({ length: chans }, (_, c) => buffer.getChannelData(c));
   const len = buffer.length;
@@ -11,6 +20,8 @@ export function computePeaks(buffer: AudioBuffer, columns: number): Float32Array
     const e = Math.min(len, Math.max(s + 1, Math.floor((x + 1) * per)));
     let mn = 1;
     let mx = -1;
+    let sq = 0;
+    let n = 0;
     // Stride for very long files keeps this O(columns × ~2k) at most.
     const stride = Math.max(1, Math.floor((e - s) / 2048));
     for (let i = s; i < e; i += stride) {
@@ -19,9 +30,12 @@ export function computePeaks(buffer: AudioBuffer, columns: number): Float32Array
       v /= chans;
       if (v < mn) mn = v;
       if (v > mx) mx = v;
+      sq += v * v;
+      n++;
     }
-    out[2 * x] = mn;
-    out[2 * x + 1] = mx;
+    min[x] = mn;
+    max[x] = mx;
+    rms[x] = Math.sqrt(sq / Math.max(1, n));
   }
-  return out;
+  return { min, max, rms, columns: cols };
 }
