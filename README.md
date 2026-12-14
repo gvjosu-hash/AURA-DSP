@@ -1,0 +1,50 @@
+# AURA DSP — Fase 1 (MVP Vocal)
+
+PWA de procesamiento vocal inteligente que corre **100 % en el navegador**: sin backend, sin subir audio, funciona offline tras la primera carga (Android, iOS y escritorio).
+
+```bash
+npm install
+npm run dev       # desarrollo
+npm run build     # tsc -b && vite build → dist/ (listo para Vercel)
+npm run preview
+```
+
+## Arquitectura
+
+```
+src/
+├── audio/
+│   ├── analysis/          Módulo B — análisis de timbre (Web Worker)
+│   │   ├── yin.ts             YIN F0 (compartido con el worklet)
+│   │   ├── fft.ts             FFT radix-2
+│   │   ├── timbreCore.ts      F0/tesitura, centroide, energía >3 kHz, sibilancia, dinámica, tonalidad (Krumhansl)
+│   │   ├── timbre.worker.ts
+│   │   └── TimbreAnalyzer.ts  fachada (worker + fallback en hilo principal)
+│   ├── worklets/          Hilo de audio
+│   │   ├── PitchCorrectorWorklet.ts  Módulo C: YIN + TD-PSOLA, latencia fija y compensada
+│   │   ├── RecorderWorklet.ts        captura sin pérdidas del micrófono
+│   │   └── *Protocol.ts              mensajes/constantes sin efectos secundarios
+│   └── engine/            Motor DSP (sin React)
+│       ├── AudioEngine.ts         fachada única para la UI (snapshot para useSyncExternalStore)
+│       ├── AudioTrackChannel.ts   canal de pista: clip → entrada → DSPChain → fader
+│       ├── DSPChain.ts            rack de inserts reordenable
+│       ├── inserts/               Pitch · Dynamics · Delay · Reverb (BaseInsert con bypass sin clics)
+│       ├── AdaptiveSpaceChain.ts  Módulo D: timbre → parámetros (con explicación)
+│       ├── impulseResponse.ts     IR estéreo procedural (determinista)
+│       ├── MasterBus.ts           limitador de seguridad + analizadores
+│       ├── Transport.ts · Metronome.ts · MicRecorder.ts
+│       ├── OfflineRenderer.ts     Módulo E: OfflineAudioContext → WAV 16/24-bit @ 44.1 kHz
+│       └── TestVoiceSynth.ts      voz sintetizada (desafinada a propósito) para pruebas
+├── components/{ui,studio}/   UI (Tailwind v4, canvas 60 fps)
+└── types/audio.ts            tipos de dominio compartidos
+```
+
+### Decisiones clave
+- **Inserts agnósticos del contexto**: la misma clase corre en `AudioContext` (monitoreo) y en `OfflineAudioContext` (exportación) → lo que oyes es lo que exportas.
+- **Fase 2 (DAW)**: `AudioTrackChannel` + `DSPChain` están listos para instanciarse N veces; `Transport` solo coordina el arranque de clips.
+- **Sin fugas**: cada insert registra sus nodos y los desconecta en `dispose()`; las fuentes de un solo uso se liberan en `onended`; los worklets cierran su `MessagePort`.
+- **Compresores honestos**: se cancela la ganancia de compensación automática del `DynamicsCompressorNode` (spec: `(1/g)^0.6`), así el de-esser nunca realza sibilancia y el make-up es explícito.
+- **Afinación**: latencia fija (`pitchLatencySamples`, 2048 muestras ≤ 48 kHz); el bypass ocurre dentro del worklet para que la latencia no cambie y la exportación la compense con precisión de muestra.
+
+### Iconos PWA
+`NODE_PATH=$(npm root -g) node scripts/generate-icons.mjs` regenera los PNG desde `public/favicon.svg` (requiere Playwright instalado globalmente).

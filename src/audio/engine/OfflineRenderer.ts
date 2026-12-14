@@ -1,0 +1,76 @@
+/**
+ * Offline export: rebuilds the exact same AudioTrackChannel + MasterBus on an OfflineAudioContext,
+ * renders faster than real time, compensates the pitch-corrector latency and encodes a WAV.
+ */
+import type { BitDepth, ChainParams } from '../../types/audio';
+import { AudioTrackChannel } from './AudioTrackChannel';
+import { delayTimeSec } from './inserts/DelayInsert';
+import { MasterBus } from './MasterBus';
+import { encodeWav } from './wavEncoder';
+import { pitchLatencySamples } from '../worklets/pitchProtocol';
+
+export interface ExportOptions {
+  sampleRate?: number;
+  bitDepth: BitDepth;
+  bpm: number;
+}
+
+export interface ExportResult {
+  blob: Blob;
+  durationSec: number;
+  peakDb: number;
+}
+
+/** How long the effects ring out after the clip ends (s). */
+function tailSeconds(p: ChainParams, bpm: number): number {
+  let tail = 0.1;
+  if (p.reverb.enabled && p.reverb.mix > 0) tail = Math.max(tail, p.reverb.decaySec * 1.15 + p.reverb.preDelayMs / 1000);
+  if (p.delay.enabled && p.delay.mix > 0 && p.delay.feedback > 0.01) {
+    const t = delayTimeSec(p.delay, bpm);
+    const repeats = Math.log(0.001) / Math.log(Math.min(0.92, p.delay.feedback)); // until −60 dB
+    tail = Math.max(tail, t * (repeats + 1));
+  }
+  return Math.min(8, tail);
+}
+
+export async function renderOffline(clip: AudioBuffer, params: ChainParams, opts: ExportOptions): Promise<ExportResult> {
+  const sr = opts.sampleRate ?? 44100;
+  const tail = tailSeconds(params, opts.bpm);
+  // Same formula the worklet uses at this rate.
+  const latency = pitchLatencySamples(sr);
+  const length = Math.ceil((clip.duration + tail) * sr) + latency;
+
+  const ctx = new OfflineAudioContext({ numberOfChannels: 2, length, sampleRate: sr });
+  const master = new MasterBus(ctx);
+  const track = await AudioTrackChannel.create(ctx, params, { report: false, bpm: opts.bpm, name: 'export' });
+  track.output.connect(master.input);
+  track.setClip(clip);
+  track.startSource(0, 0, false);
+
+  let rendered: AudioBuffer;
+  try {
+    rendered = await ctx.startRendering();
+  } finally {
+    track.dispose();
+    master.dispose();
+  }
+
+  // Compensate latency and trim trailing silence (keep 50 ms).
+  const L = rendered.getChannelData(0);
+  const R = rendered.getChannelData(1);
+  const threshold = Math.pow(10, -90 / 20);
+  let end = L.length;
+  while (end > latency && Math.abs(L[end - 1]) < threshold && Math.abs(R[end - 1]) < threshold) end--;
+  end = Math.min(L.length, end + Math.floor(0.05 * sr));
+  const out = [L.slice(latency, end), R.slice(latency, end)];
+
+  let peak = 0;
+  for (const ch of out) for (let i = 0; i < ch.length; i++) peak = Math.max(peak, Math.abs(ch[i]));
+
+  const wav = encodeWav(out, sr, opts.bitDepth);
+  return {
+    blob: new Blob([wav], { type: 'audio/wav' }),
+    durationSec: out[0].length / sr,
+    peakDb: peak > 0 ? 20 * Math.log10(peak) : -Infinity,
+  };
+}

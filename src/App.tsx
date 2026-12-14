@@ -1,0 +1,197 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { computeAdaptiveParams } from './audio/engine/AdaptiveSpaceChain';
+import { DEFAULT_BPM, DEFAULT_PARAMS } from './audio/engine/defaults';
+import { DynamicsModule } from './components/studio/DynamicsModule';
+import { Header } from './components/studio/Header';
+import { Meters } from './components/studio/Meters';
+import { PitchModule } from './components/studio/PitchModule';
+import { SourcePanel } from './components/studio/SourcePanel';
+import { DelayModule, ReverbModule } from './components/studio/SpaceModules';
+import { SpectrumView } from './components/studio/SpectrumView';
+import { TimbreCard } from './components/studio/TimbreCard';
+import { WaveformView } from './components/studio/WaveformView';
+import { ModuleCard } from './components/ui/controls';
+import { ParamSlider } from './components/ui/ParamSlider';
+import { CloseIcon } from './components/ui/icons';
+import { engine, useEngineSnapshot } from './hooks/useEngine';
+import type { BitDepth, ChainParams } from './types/audio';
+
+type Section = 'pitch' | 'dynamics' | 'delay' | 'reverb';
+
+export default function App() {
+  const snap = useEngineSnapshot();
+  const [params, setParams] = useState<ChainParams>(DEFAULT_PARAMS);
+  const [bpm, setBpm] = useState(DEFAULT_BPM);
+  const [autoAdjust, setAutoAdjust] = useState(true);
+  const [rationale, setRationale] = useState<string[]>([]);
+  const [bitDepth, setBitDepth] = useState<BitDepth>(24);
+  const [notice, setNotice] = useState<string | null>(null);
+  const autoRef = useRef(autoAdjust);
+  autoRef.current = autoAdjust;
+  const paramsRef = useRef(params);
+  paramsRef.current = params;
+
+  // Unlock audio on the first user gesture (autoplay policies / iOS).
+  useEffect(() => {
+    const unlock = () => void engine.init().catch(() => undefined);
+    window.addEventListener('pointerdown', unlock, { once: true });
+    return () => window.removeEventListener('pointerdown', unlock);
+  }, []);
+
+  // Push parameter changes to the engine (the engine diffs internally).
+  useEffect(() => engine.applyParams(params), [params]);
+  useEffect(() => engine.setBpm(bpm), [bpm]);
+
+  const applyAdaptive = useCallback(() => {
+    const profile = engine.getSnapshot().profile;
+    if (!profile) return;
+    const res = computeAdaptiveParams(profile, paramsRef.current);
+    setRationale(res.rationale);
+    setParams(res.params);
+  }, []);
+
+  // Módulo B → D: auto-adjust the chain whenever a new profile arrives.
+  useEffect(() => {
+    if (snap.profile && autoRef.current) applyAdaptive();
+    if (!snap.profile) setRationale([]);
+  }, [snap.profile, applyAdaptive]);
+
+  const patch = useCallback(<K extends Section>(section: K, p: Partial<ChainParams[K]>) => {
+    setParams((prev) => ({ ...prev, [section]: { ...prev[section], ...p } }));
+  }, []);
+
+  const onExport = async () => {
+    const res = await engine.exportWav(bitDepth);
+    if (res) {
+      setNotice(
+        `WAV exportado · 44.1 kHz / ${bitDepth}-bit · ${res.durationSec.toFixed(1)} s · pico ${res.peakDb.toFixed(1)} dBFS`,
+      );
+    }
+  };
+
+  useEffect(() => {
+    if (!notice) return;
+    const t = setTimeout(() => setNotice(null), 5000);
+    return () => clearTimeout(t);
+  }, [notice]);
+
+  return (
+    <div className="min-h-dvh">
+      <Header
+        canExport={snap.duration > 0}
+        exporting={snap.exporting}
+        bitDepth={bitDepth}
+        onBitDepth={setBitDepth}
+        onExport={onExport}
+      />
+
+      <main className="safe-bottom mx-auto grid max-w-7xl grid-cols-1 gap-4 px-3 py-4 sm:px-6 sm:py-6 lg:grid-cols-12">
+        {/* Mobile: one column in workflow order (display:contents + order). Desktop: two independent stacks. */}
+        <div className="contents lg:col-span-4 lg:flex lg:flex-col lg:gap-4">
+          <div className="order-1">
+            <SourcePanel bpm={bpm} onBpm={setBpm} />
+          </div>
+          <div className="order-4">
+            <TimbreCard
+              autoAdjust={autoAdjust}
+              onAutoAdjust={setAutoAdjust}
+              onApply={applyAdaptive}
+              rationale={rationale}
+            />
+          </div>
+          <div className="order-6">
+            <DynamicsModule params={params.dynamics} onChange={(p) => patch('dynamics', p)} />
+          </div>
+        </div>
+
+        <div className="contents lg:col-span-8 lg:flex lg:flex-col lg:gap-4">
+          <div className="order-2">
+            <ModuleCard title="Forma de Onda" subtitle={snap.clipName ?? 'Sin audio cargado'} accent="blue">
+              <WaveformView />
+            </ModuleCard>
+          </div>
+          <div className="order-3">
+            <ModuleCard title="Monitor" subtitle="Espectro de salida · VU entrada / salida" accent="violet">
+              <div className="flex h-48 gap-3 sm:h-56">
+                <div className="min-w-0 flex-1">
+                  <SpectrumView />
+                </div>
+                <Meters />
+              </div>
+              <div className="mt-4 grid gap-4 sm:grid-cols-2">
+                <ParamSlider
+                  label="Ganancia de entrada"
+                  value={params.inputGainDb}
+                  min={-24}
+                  max={24}
+                  step={0.5}
+                  unit="dB"
+                  defaultValue={0}
+                  format={(v) => `${v > 0 ? '+' : ''}${v.toFixed(1)}`}
+                  onChange={(inputGainDb) => setParams((prev) => ({ ...prev, inputGainDb }))}
+                />
+                <ParamSlider
+                  label="Salida"
+                  value={params.outputGainDb}
+                  min={-24}
+                  max={12}
+                  step={0.5}
+                  unit="dB"
+                  accent="violet"
+                  defaultValue={0}
+                  format={(v) => `${v > 0 ? '+' : ''}${v.toFixed(1)}`}
+                  onChange={(outputGainDb) => setParams((prev) => ({ ...prev, outputGainDb }))}
+                />
+              </div>
+            </ModuleCard>
+          </div>
+          <div className="order-5">
+            <PitchModule params={params.pitch} onChange={(p) => patch('pitch', p)} />
+          </div>
+          <div className="order-7">
+            <DelayModule params={params.delay} bpm={bpm} onChange={(p) => patch('delay', p)} />
+          </div>
+          <div className="order-8">
+            <ReverbModule params={params.reverb} onChange={(p) => patch('reverb', p)} />
+          </div>
+        </div>
+
+        <footer className="order-9 flex flex-wrap items-center justify-between gap-2 pt-2 pb-6 font-mono text-[11px] text-aura-muted lg:col-span-12">
+          <span>
+            Motor:{' '}
+            <span className={snap.status === 'ready' ? 'text-aura-mint' : snap.status === 'error' ? 'text-aura-rose' : ''}>
+              {snap.status === 'ready' ? 'listo' : snap.status === 'starting' ? 'iniciando…' : snap.status === 'error' ? 'error' : 'en espera (toca para activar)'}
+            </span>
+            {snap.sampleRate > 0 && ` · ${(snap.sampleRate / 1000).toFixed(1)} kHz`}
+          </span>
+          <span>Fase 1 · MVP Vocal · 0 bytes enviados a servidores</span>
+        </footer>
+      </main>
+
+      {/* Toasts */}
+      <div className="pointer-events-none fixed inset-x-0 bottom-0 z-50 flex flex-col items-center gap-2 p-4 safe-bottom">
+        {snap.error && (
+          <div
+            role="alert"
+            className="pointer-events-auto flex max-w-md items-start gap-3 rounded-xl bg-aura-surface px-4 py-3 text-sm shadow-2xl ring-1 ring-aura-rose/60"
+          >
+            <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-aura-rose" />
+            <span className="flex-1">{snap.error}</span>
+            <button type="button" onClick={() => engine.clearError()} aria-label="Cerrar" className="text-aura-muted">
+              <CloseIcon width={16} height={16} />
+            </button>
+          </div>
+        )}
+        {notice && (
+          <div
+            role="status"
+            className="pointer-events-auto flex max-w-md items-center gap-3 rounded-xl bg-aura-surface px-4 py-3 font-mono text-xs shadow-2xl ring-1 ring-aura-mint/60"
+          >
+            <span className="h-2 w-2 shrink-0 rounded-full bg-aura-mint" />
+            {notice}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

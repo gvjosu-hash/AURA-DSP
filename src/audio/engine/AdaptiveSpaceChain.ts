@@ -1,0 +1,140 @@
+/**
+ * AdaptiveSpaceChain — dynamics + space processing whose starting point is derived mathematically from the
+ * TimbreProfile (Módulo B). Two responsibilities:
+ *
+ *   1. computeAdaptiveParams(): timbre → parameter mapping (pure, unit-testable, explains its decisions)
+ *   2. createAdaptiveSpaceInserts(): builds the Dynamics → Delay → Reverb inserts for a DSPChain
+ */
+import type { ChainParams, TimbreProfile } from '../../types/audio';
+import { DelayInsert } from './inserts/DelayInsert';
+import { DynamicsInsert } from './inserts/DynamicsInsert';
+import { ReverbInsert } from './inserts/ReverbInsert';
+
+const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+const lerp = (a: number, b: number, t: number) => a + (b - a) * clamp(t, 0, 1);
+const round = (v: number, step = 1) => Math.round(v / step) * step;
+
+export interface AdaptiveResult {
+  params: ChainParams;
+  /** Human-readable reasons for each automatic decision (shown in the diagnostic card). */
+  rationale: string[];
+}
+
+export function computeAdaptiveParams(profile: TimbreProfile, base: ChainParams): AdaptiveResult {
+  const why: string[] = [];
+  const f0 = profile.f0Median > 0 ? profile.f0Median : 180;
+  const f0Low = profile.f0Low > 0 ? profile.f0Low : f0 * 0.8;
+
+  // ── High-pass: scales with F0, but always stays below the lowest sung fundamental ──
+  const hpfHz = round(clamp(Math.min(60 + 0.3 * f0, 0.8 * f0Low), 70, 140));
+  why.push(`HPF ${hpfHz} Hz: limpia rumble sin tocar la fundamental más grave (~${Math.round(f0Low)} Hz).`);
+
+  // ── De-esser & brightness ──
+  const deEsserHz = round(clamp(profile.sibilancePeakHz * 0.85, 5000, 7000), 50);
+  let deEsserThresholdDb: number;
+  let brightnessCutDb: number;
+  let deEsserEnabled = true;
+  if (profile.brightness === 'brillante') {
+    deEsserThresholdDb = round(clamp(profile.loudRmsDb - 14, -42, -18));
+    brightnessCutDb = -round(lerp(2, 5, (profile.highBandRatio - 0.08) / 0.12), 0.5);
+    why.push(`Timbre brillante: de-esser a ${(deEsserHz / 1000).toFixed(1)} kHz y recorte suave de ${brightnessCutDb} dB.`);
+  } else if (profile.brightness === 'balanceado') {
+    deEsserThresholdDb = round(clamp(profile.loudRmsDb - 10, -36, -14));
+    brightnessCutDb = -1;
+    why.push(`Timbre balanceado: de-esser preventivo a ${(deEsserHz / 1000).toFixed(1)} kHz.`);
+  } else {
+    deEsserThresholdDb = -10;
+    brightnessCutDb = 0;
+    deEsserEnabled = false;
+    why.push('Timbre oscuro/cálido: de-esser desactivado para conservar el brillo natural.');
+  }
+
+  // ── Vocal compressor from loudness statistics ──
+  // Threshold below the average level so loud phrases get ~4–6 dB of gain reduction.
+  const compThresholdDb = round(clamp(profile.rmsDb - 4, -42, -10));
+  const compRatio = round(clamp(2 + (profile.dynamicRangeDb - 8) * 0.18, 2, 6), 0.5);
+  const grAtLoud = Math.max(0, profile.loudRmsDb - compThresholdDb) * (1 - 1 / compRatio);
+  const makeupDb = round(clamp(-14 - (profile.loudRmsDb - grAtLoud), 0, 18), 0.5);
+  why.push(
+    `Compresor ${compRatio}:1 @ ${compThresholdDb} dB (rango dinámico ${profile.dynamicRangeDb.toFixed(1)} dB), make-up +${makeupDb} dB.`,
+  );
+
+  // ── Space: tessitura & brightness shape delay filter and reverb ──
+  const isLow = profile.tessitura === 'grave';
+  const isBright = profile.brightness === 'brillante' || profile.tessitura === 'aguda';
+
+  const filterHz = isBright ? 2800 : isLow ? 4200 : 3500;
+  why.push(`Delay: filtro de realimentación a ${(filterHz / 1000).toFixed(1)} kHz para que las repeticiones no compitan.`);
+
+  let decaySec: number;
+  let dampingHz: number;
+  let lowCutHz: number;
+  let preDelayMs: number;
+  if (isLow) {
+    // Shorter tail for low voices; lower voices get even shorter.
+    decaySec = round(lerp(1.1, 1.5, (f0 - 85) / 55), 0.05);
+    lowCutHz = 250;
+    dampingHz = 6000;
+    preDelayMs = 18;
+    why.push(`Voz grave: reverb corto (${decaySec.toFixed(2)} s) con corte de graves a 250 Hz contra el barro.`);
+  } else if (isBright) {
+    decaySec = round(lerp(1.6, 2.2, (f0 - 200) / 200), 0.05);
+    dampingHz = 4500;
+    lowCutHz = 200;
+    preDelayMs = 32;
+    why.push(`Voz aguda/brillante: reverb ${decaySec.toFixed(2)} s con damping a 4.5 kHz (sedoso, no metálico).`);
+  } else {
+    decaySec = round(lerp(1.4, 1.8, (f0 - 140) / 100), 0.05);
+    dampingHz = 5500;
+    lowCutHz = 220;
+    preDelayMs = 25;
+    why.push(`Voz media: reverb ${decaySec.toFixed(2)} s, damping 5.5 kHz.`);
+  }
+
+  // ── Key suggestion for the pitch corrector ──
+  const pitch = { ...base.pitch };
+  if (profile.keyConfidence > 0.35 && profile.voicedRatio > 0.2) {
+    pitch.key = profile.suggestedKey;
+    pitch.scale = profile.suggestedScale;
+    why.push('Tonalidad sugerida a partir del histograma de notas cantadas.');
+  }
+
+  return {
+    rationale: why,
+    params: {
+      ...base,
+      pitch,
+      dynamics: {
+        ...base.dynamics,
+        hpfHz,
+        deEsserEnabled,
+        deEsserHz,
+        deEsserThresholdDb,
+        brightnessCutDb,
+        compThresholdDb,
+        compRatio,
+        compKneeDb: 6,
+        compAttackMs: isLow ? 12 : 8,
+        compReleaseMs: 140,
+        makeupDb,
+      },
+      delay: { ...base.delay, filterHz },
+      reverb: { ...base.reverb, decaySec, dampingHz, lowCutHz, preDelayMs },
+    },
+  };
+}
+
+export interface AdaptiveSpaceInserts {
+  dynamics: DynamicsInsert;
+  delay: DelayInsert;
+  reverb: ReverbInsert;
+}
+
+/** Instantiate the adaptive Dynamics → Delay → Reverb inserts (works on any BaseAudioContext). */
+export function createAdaptiveSpaceInserts(ctx: BaseAudioContext, params: ChainParams, bpm: number): AdaptiveSpaceInserts {
+  return {
+    dynamics: new DynamicsInsert(ctx, params.dynamics),
+    delay: new DelayInsert(ctx, { ...params.delay, bpm }),
+    reverb: new ReverbInsert(ctx, params.reverb),
+  };
+}

@@ -1,0 +1,91 @@
+import { scaleMask, type PitchParams, type PitchReadout } from '../../../types/audio';
+import {
+  PITCH_PROCESSOR_NAME,
+  pitchLatencySamples,
+  type PitchProcessorMessage,
+  type PitchProcessorOptions,
+  type PitchProcessorSettings,
+} from '../../worklets/pitchProtocol';
+import { BaseInsert } from './BaseInsert';
+
+/**
+ * Pitch-correction insert wrapping the PitchCorrectorWorklet.
+ * Bypass is handled INSIDE the worklet (latency-matched dry) so the track latency never changes —
+ * the offline renderer can compensate it exactly.
+ */
+export class PitchInsert extends BaseInsert<PitchParams> {
+  private readonly worklet: AudioWorkletNode;
+  private last: PitchProcessorSettings;
+  private readout: ((r: PitchReadout) => void) | null = null;
+  readonly latencySamples: number;
+
+  constructor(ctx: BaseAudioContext, params: PitchParams, report: boolean) {
+    super(ctx, 'pitch');
+    this.last = PitchInsert.toSettings(params);
+    const options: PitchProcessorOptions = { settings: this.last, report };
+    this.worklet = this.node(
+      new AudioWorkletNode(ctx, PITCH_PROCESSOR_NAME, {
+        numberOfInputs: 1,
+        numberOfOutputs: 1,
+        outputChannelCount: [1],
+        channelCount: 1,
+        channelCountMode: 'explicit',
+        channelInterpretation: 'speakers',
+        processorOptions: options,
+      }),
+    );
+    this.latencySamples = pitchLatencySamples(ctx.sampleRate);
+    this.input.connect(this.worklet).connect(this.wetPath);
+    if (report) {
+      this.worklet.port.onmessage = (e: MessageEvent<PitchReadout>) => this.readout?.(e.data);
+    }
+  }
+
+  private static toSettings(p: PitchParams): PitchProcessorSettings {
+    return { enabled: p.enabled, mask: scaleMask(p.key, p.scale), retuneMs: p.retuneMs, amount: p.amount };
+  }
+
+  get latencySeconds(): number {
+    return this.latencySamples / this.ctx.sampleRate;
+  }
+
+  onReadout(cb: ((r: PitchReadout) => void) | null): void {
+    this.readout = cb;
+  }
+
+  private post(msg: PitchProcessorMessage): void {
+    this.worklet.port.postMessage(msg);
+  }
+
+  /** Latency-preserving bypass (processed inside the worklet). */
+  override setBypass(bypassed: boolean): void {
+    this.post({ type: 'settings', settings: { enabled: !bypassed && this.last.enabled } });
+  }
+
+  applyParams(p: PitchParams): void {
+    const next = PitchInsert.toSettings(p);
+    const changed: Partial<PitchProcessorSettings> = {};
+    let dirty = false;
+    for (const k of Object.keys(next) as (keyof PitchProcessorSettings)[]) {
+      if (next[k] !== this.last[k]) {
+        (changed as Record<string, unknown>)[k] = next[k];
+        dirty = true;
+      }
+    }
+    this.last = next;
+    if (dirty) this.post({ type: 'settings', settings: changed });
+  }
+
+  /** Clear internal history (e.g. after a seek) so stale audio is not emitted. */
+  reset(): void {
+    this.post({ type: 'reset' });
+  }
+
+  override dispose(): void {
+    if (this.disposed) return;
+    this.readout = null;
+    this.worklet.port.onmessage = null;
+    this.post({ type: 'dispose' });
+    super.dispose();
+  }
+}

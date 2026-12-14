@@ -1,0 +1,36 @@
+/**
+ * Main-thread ⇄ PitchCorrectorWorklet protocol.
+ * Kept in its own side-effect-free module: importing the worklet file itself on the main thread would
+ * execute registerProcessor() outside an AudioWorkletGlobalScope.
+ */
+
+export const PITCH_PROCESSOR_NAME = 'aura-pitch-corrector';
+export const PITCH_MIN_F0 = 70;
+export const PITCH_MAX_F0 = 1000;
+
+/**
+ * Fixed processing latency (samples) for a given sample rate. Must exceed ~2.5 × the longest period so
+ * every PSOLA grain touching an output sample has been overlap-added before that sample is emitted.
+ */
+export function pitchLatencySamples(sampleRate: number): number {
+  return Math.max(2048, Math.ceil((2.6 * sampleRate) / PITCH_MIN_F0) + 64);
+}
+
+export interface PitchProcessorSettings {
+  enabled: boolean;
+  /** 12-bit mask of allowed pitch classes. */
+  mask: number;
+  retuneMs: number;
+  amount: number;
+}
+
+export interface PitchProcessorOptions {
+  settings: PitchProcessorSettings;
+  /** Post readouts (detected/target note) to the main thread. Disabled for offline rendering. */
+  report: boolean;
+}
+
+export type PitchProcessorMessage =
+  | { type: 'settings'; settings: Partial<PitchProcessorSettings> }
+  | { type: 'reset' }
+  | { type: 'dispose' };

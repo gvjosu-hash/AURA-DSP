@@ -1,0 +1,89 @@
+/** Minimal inline icon set (no icon font download → offline friendly). */
+import type { SVGProps } from 'react';
+
+type P = SVGProps<SVGSVGElement>;
+const base = (p: P) => ({
+  width: 20,
+  height: 20,
+  viewBox: '0 0 24 24',
+  fill: 'none',
+  stroke: 'currentColor',
+  strokeWidth: 2,
+  strokeLinecap: 'round' as const,
+  strokeLinejoin: 'round' as const,
+  'aria-hidden': true,
+  ...p,
+});
+
+export const PlayIcon = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M7 4.5v15l12-7.5z" fill="currentColor" stroke="none" />
+  </svg>
+);
+export const PauseIcon = (p: P) => (
+  <svg {...base(p)}>
+    <rect x="6" y="4.5" width="4" height="15" rx="1" fill="currentColor" stroke="none" />
+    <rect x="14" y="4.5" width="4" height="15" rx="1" fill="currentColor" stroke="none" />
+  </svg>
+);
+export const StopIcon = (p: P) => (
+  <svg {...base(p)}>
+    <rect x="6" y="6" width="12" height="12" rx="1.5" fill="currentColor" stroke="none" />
+  </svg>
+);
+export const LoopIcon = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M17 2l4 4-4 4" />
+    <path d="M3 11v-1a4 4 0 0 1 4-4h14" />
+    <path d="M7 22l-4-4 4-4" />
+    <path d="M21 13v1a4 4 0 0 1-4 4H3" />
+  </svg>
+);
+export const MicIcon = (p: P) => (
+  <svg {...base(p)}>
+    <rect x="9" y="2" width="6" height="12" rx="3" />
+    <path d="M5 10a7 7 0 0 0 14 0" />
+    <path d="M12 17v5" />
+  </svg>
+);
+export const UploadIcon = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M12 16V4" />
+    <path d="M7 9l5-5 5 5" />
+    <path d="M4 20h16" />
+  </svg>
+);
+export const DownloadIcon = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M12 4v12" />
+    <path d="M7 11l5 5 5-5" />
+    <path d="M4 20h16" />
+  </svg>
+);
+export const WaveIcon = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M2 12h2l2-6 3 12 3-15 3 15 3-9 2 3h2" />
+  </svg>
+);
+export const SparkIcon = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z" />
+    <path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z" />
+  </svg>
+);
+export const MetronomeIcon = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M9 3h6l4 18H5z" />
+    <path d="M12 15l5-8" />
+  </svg>
+);
+export const CloseIcon = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M6 6l12 12M18 6L6 18" />
+  </svg>
+);
+export const SpinnerIcon = (p: P) => (
+  <svg {...base(p)} className={`animate-spin ${p.className ?? ''}`}>
+    <path d="M21 12a9 9 0 1 1-6.2-8.6" />
+  </svg>
+);
