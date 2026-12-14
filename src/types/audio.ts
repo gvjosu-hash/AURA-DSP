@@ -105,6 +105,24 @@ export interface PitchParams {
   amount: number;
 }
 
+/** Controllable Auto-Tune (creative pitch effect, independent of the automatic tuner). */
+export interface AutoTuneParams {
+  enabled: boolean;
+  /** 12-bit mask of target notes chosen by the user (bit 0 = C). */
+  notes: number;
+  /** 0 (robot / hard-tune) … 200 ms. */
+  retuneMs: number;
+  /** 0..1 — slower retune on sustained notes. */
+  humanize: number;
+  /** 0..1 — only notes sung close to the target are corrected. */
+  flex: number;
+  /** Semitones, −12…+12. */
+  transpose: number;
+  /** Synthetic vibrato depth (cents) and rate (Hz). */
+  vibratoCents: number;
+  vibratoHz: number;
+}
+
 export interface DynamicsParams {
   enabled: boolean;
   hpfHz: number;
@@ -161,6 +179,7 @@ export interface ChainParams {
   outputGainDb: number;
   denoise: DenoiseParams;
   pitch: PitchParams;
+  autotune: AutoTuneParams;
   dynamics: DynamicsParams;
   delay: DelayParams;
   reverb: ReverbParams;

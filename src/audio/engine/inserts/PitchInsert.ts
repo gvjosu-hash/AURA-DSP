@@ -1,4 +1,4 @@
-import { scaleMask, type PitchParams, type PitchReadout } from '../../../types/audio';
+import { scaleMask, type AutoTuneParams, type PitchParams, type PitchReadout } from '../../../types/audio';
 import {
   PITCH_PROCESSOR_NAME,
   pitchLatencySamples,
@@ -8,20 +8,50 @@ import {
 } from '../../worklets/pitchProtocol';
 import { BaseInsert } from './BaseInsert';
 
+/** Automatic tuner: key/scale from the analysis, correction amount. */
+export function pitchSettings(p: PitchParams): PitchProcessorSettings {
+  return { enabled: p.enabled, mask: scaleMask(p.key, p.scale), retuneMs: p.retuneMs, amount: p.amount };
+}
+
+/** Controllable Auto-Tune: hand-picked notes, humanize, flex-tune, transpose and vibrato. */
+export function autoTuneSettings(p: AutoTuneParams): PitchProcessorSettings {
+  return {
+    enabled: p.enabled,
+    mask: p.notes & 0xfff || 0xfff,
+    retuneMs: p.retuneMs,
+    amount: 1,
+    humanize: p.humanize,
+    flex: p.flex,
+    transpose: p.transpose,
+    vibratoCents: p.vibratoCents,
+    vibratoHz: p.vibratoHz,
+  };
+}
+
 /**
- * Pitch-correction insert wrapping the PitchCorrectorWorklet.
+ * Pitch insert wrapping the PitchCorrectorWorklet. The same class serves the automatic tuner ('pitch')
+ * and the controllable Auto-Tune ('autotune'); only the parameter → settings mapping differs.
  * Bypass is handled INSIDE the worklet (latency-matched dry) so the track latency never changes —
  * the offline renderer can compensate it exactly.
  */
-export class PitchInsert extends BaseInsert<PitchParams> {
+export class PitchInsert<P = PitchParams> extends BaseInsert<P> {
   private readonly worklet: AudioWorkletNode;
   private last: PitchProcessorSettings;
   private readout: ((r: PitchReadout) => void) | null = null;
   readonly latencySamples: number;
 
-  constructor(ctx: BaseAudioContext, params: PitchParams, report: boolean) {
-    super(ctx, 'pitch');
-    this.last = PitchInsert.toSettings(params);
+  private readonly toSettings: (p: P) => PitchProcessorSettings;
+
+  constructor(
+    ctx: BaseAudioContext,
+    params: P,
+    report: boolean,
+    id = 'pitch',
+    toSettings: (p: P) => PitchProcessorSettings = pitchSettings as unknown as (p: P) => PitchProcessorSettings,
+  ) {
+    super(ctx, id);
+    this.toSettings = toSettings;
+    this.last = toSettings(params);
     const options: PitchProcessorOptions = { settings: this.last, report };
     this.worklet = this.node(
       new AudioWorkletNode(ctx, PITCH_PROCESSOR_NAME, {
@@ -41,10 +71,6 @@ export class PitchInsert extends BaseInsert<PitchParams> {
     }
   }
 
-  private static toSettings(p: PitchParams): PitchProcessorSettings {
-    return { enabled: p.enabled, mask: scaleMask(p.key, p.scale), retuneMs: p.retuneMs, amount: p.amount };
-  }
-
   get latencySeconds(): number {
     return this.latencySamples / this.ctx.sampleRate;
   }
@@ -62,8 +88,8 @@ export class PitchInsert extends BaseInsert<PitchParams> {
     this.post({ type: 'settings', settings: { enabled: !bypassed && this.last.enabled } });
   }
 
-  applyParams(p: PitchParams): void {
-    const next = PitchInsert.toSettings(p);
+  applyParams(p: P): void {
+    const next = this.toSettings(p);
     const changed: Partial<PitchProcessorSettings> = {};
     let dirty = false;
     for (const k of Object.keys(next) as (keyof PitchProcessorSettings)[]) {

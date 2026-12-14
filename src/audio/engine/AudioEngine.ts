@@ -63,6 +63,8 @@ export class AudioEngine {
 
   /** Live pitch readout written by the worklet (read by the UI in rAF, never triggers React renders). */
   readonly pitchReadout: PitchReadout = { detectedMidi: null, targetMidi: null, outputMidi: null, confidence: 0 };
+  /** Live readout of the controllable Auto-Tune insert. */
+  readonly autotuneReadout: PitchReadout = { detectedMidi: null, targetMidi: null, outputMidi: null, confidence: 0 };
   /** Live noise-reduction readout (rAF-read). */
   readonly denoiseReadout: DenoiseReadout = { reductionDb: 0, learned: false };
 
@@ -115,6 +117,7 @@ export class AudioEngine {
         this.track.output.connect(this.master.input);
         this.track.setMonitor(this.snap.monitor);
         this.track.pitch.onReadout((r) => Object.assign(this.pitchReadout, r));
+        this.track.autotune.onReadout((r) => Object.assign(this.autotuneReadout, r));
         this.track.denoise.onReadout((r) => Object.assign(this.denoiseReadout, r));
         this.transport = new Transport(
           ctx,

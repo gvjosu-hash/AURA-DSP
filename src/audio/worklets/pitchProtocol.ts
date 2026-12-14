@@ -22,6 +22,15 @@ export interface PitchProcessorSettings {
   mask: number;
   retuneMs: number;
   amount: number;
+  /** 0..1 — slows the retune on sustained notes so they keep their natural movement (Auto-Tune). */
+  humanize?: number;
+  /** 0..1 — only notes sung close to the target are corrected; expressive slides pass through. */
+  flex?: number;
+  /** Constant shift in semitones added after the correction (−12…+12). */
+  transpose?: number;
+  /** Synthetic vibrato depth in cents (0 = off) and rate in Hz. */
+  vibratoCents?: number;
+  vibratoHz?: number;
 }
 
 export interface PitchProcessorOptions {

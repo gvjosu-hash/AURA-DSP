@@ -1,7 +1,7 @@
 /**
  * AudioTrackChannel — one channel strip of the (future) DAW.
  *
- *   clip source ─┬─► input gain ─► [DSPChain: Denoise → Pitch → Dynamics → Delay → Reverb] ─► fader ─► wet ─┐
+ *   clip source ─┬─► input gain ─► [DSPChain: Denoise → Pitch → Auto-Tune → Dynamics → Delay → Reverb] ─► fader ─► wet ─┐
  *                │       └─► input analyser (pre-FX meter)                                                  ├─► output
  *                └─► raw tap ─► latency-matched delay ─► dry (A/B "original") ──────────────────────────────┘
  *
@@ -10,13 +10,13 @@
  * Context-agnostic: real-time AudioContext for monitoring or OfflineAudioContext for export (where the
  * A/B branch is not built).
  */
-import type { ChainParams, MonitorMode, NoiseProfile } from '../../types/audio';
+import type { AutoTuneParams, ChainParams, MonitorMode, NoiseProfile } from '../../types/audio';
 import { createAdaptiveSpaceInserts } from './AdaptiveSpaceChain';
 import { DSPChain } from './DSPChain';
 import { measureCompressorLatency } from './compressorLatency';
 import { DenoiseInsert } from './inserts/DenoiseInsert';
 import { DynamicsInsert } from './inserts/DynamicsInsert';
-import { PitchInsert } from './inserts/PitchInsert';
+import { PitchInsert, autoTuneSettings } from './inserts/PitchInsert';
 import type { DelayInsert } from './inserts/DelayInsert';
 import type { ReverbInsert } from './inserts/ReverbInsert';
 import { dbToGain, setParam } from './paramUtils';
@@ -41,6 +41,7 @@ export class AudioTrackChannel {
   readonly chain: DSPChain;
   readonly denoise: DenoiseInsert;
   readonly pitch: PitchInsert;
+  readonly autotune: PitchInsert<AutoTuneParams>;
   readonly dynamics: DynamicsInsert;
   readonly delay: DelayInsert;
   readonly reverb: ReverbInsert;
@@ -73,11 +74,12 @@ export class AudioTrackChannel {
 
     this.denoise = new DenoiseInsert(ctx, params.denoise, opts.noiseProfile ?? null, opts.report);
     this.pitch = new PitchInsert(ctx, params.pitch, opts.report);
+    this.autotune = new PitchInsert(ctx, params.autotune, opts.report, 'autotune', autoTuneSettings);
     const space = createAdaptiveSpaceInserts(ctx, params, this.bpm);
     this.dynamics = space.dynamics;
     this.delay = space.delay;
     this.reverb = space.reverb;
-    for (const ins of [this.denoise, this.pitch, this.dynamics, this.delay, this.reverb]) this.chain.add(ins);
+    for (const ins of [this.denoise, this.pitch, this.autotune, this.dynamics, this.delay, this.reverb]) this.chain.add(ins);
 
     this.input.connect(this.inputAnalyser);
     this.input.connect(this.chain.input);
@@ -102,13 +104,14 @@ export class AudioTrackChannel {
   }
 
   /**
-   * Total fixed processing latency of the strip (samples / seconds): denoise + pitch worklets plus the
+   * Total fixed processing latency of the strip (samples / seconds): denoise + pitch + auto-tune worklets plus the
    * dynamics compressors' look-ahead. Constant whatever is bypassed.
    */
   get latencySamples(): number {
     return (
       this.denoise.latencySamples +
       this.pitch.latencySamples +
+      this.autotune.latencySamples +
       DynamicsInsert.LOOKAHEAD_STAGES * this.compressorLookahead
     );
   }
@@ -152,6 +155,7 @@ export class AudioTrackChannel {
     setParam(this.ctx, this.fader.gain, dbToGain(p.outputGainDb));
     this.denoise.applyParams(p.denoise);
     this.pitch.applyParams(p.pitch);
+    this.autotune.applyParams(p.autotune);
     this.dynamics.applyParams(p.dynamics);
     this.delay.applyParams({ ...p.delay, bpm: this.bpm });
     this.reverb.applyParams(p.reverb);
@@ -161,6 +165,7 @@ export class AudioTrackChannel {
   resetState(): void {
     this.denoise.reset();
     this.pitch.reset();
+    this.autotune.reset();
   }
 
   /**

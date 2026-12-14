@@ -5,7 +5,9 @@
  *
  *   detection : YIN on a 2×/3×-decimated copy of the input (cheap enough for phones)
  *   mapping   : nearest allowed note of the selected key/scale with hysteresis
- *   smoothing : one-pole glide of the correction (Retune Speed, 0 ms = hard-tune)
+ *   smoothing : one-pole glide of the correction (Retune Speed, 0 ms = hard-tune), optional Humanize
+ *               (slower retune on sustained notes) and Flex-Tune (only notes close to the target)
+ *   creative  : optional transpose and synthetic vibrato on top of the correction (Auto-Tune insert)
  *   shifting  : streaming TD-PSOLA (pitch-synchronous overlap-add of 2-period Hann grains)
  *
  * The processor has a FIXED latency (pitchLatencySamples) (both wet and dry paths), so the offline renderer
@@ -69,6 +71,9 @@ class PitchCorrectorProcessor extends AudioWorkletProcessor {
   private hasTarget = false;
   private shiftSemis = 0; // smoothed correction actually applied
   private ratio = 1;
+  private heldSec = 0; // how long the current target note has been held
+  private vibPhase = 0;
+  private extraSemis = 0; // transpose + vibrato currently applied
 
   // PSOLA marks
   private readonly maxPeriod: number;
@@ -120,6 +125,9 @@ class PitchCorrectorProcessor extends AudioWorkletProcessor {
     this.shiftSemis = 0;
     this.voiced = false;
     this.hasTarget = false;
+    this.heldSec = 0;
+    this.vibPhase = 0;
+    this.extraSemis = 0;
   }
 
   /** Nearest allowed MIDI note for a detected (fractional) MIDI value, with hysteresis. */
@@ -175,24 +183,50 @@ class PitchCorrectorProcessor extends AudioWorkletProcessor {
       this.confidence = r.confidence;
       this.detectedMidi = midi;
       this.period = sampleRate / f0;
+      const prevTarget = this.hasTarget ? this.targetMidi : NaN;
       this.targetMidi = this.chooseTarget(midi);
       this.hasTarget = true;
+      this.heldSec = this.targetMidi === prevTarget ? this.heldSec + hopSec : 0;
 
-      const desired = (this.targetMidi - midi) * this.settings.amount;
-      const tau = this.settings.retuneMs / 1000;
+      const st = this.settings;
+      let desired = (this.targetMidi - midi) * st.amount;
+      // Flex-Tune: leave notes that are far from the target (slides, expressive bends) uncorrected.
+      const flex = st.flex ?? 0;
+      if (flex > 0) {
+        const dev = Math.abs(this.targetMidi - midi);
+        const thr = 0.5 - 0.42 * flex;
+        desired *= dev <= thr ? 1 : Math.max(0, 1 - (dev - thr) / 0.12);
+      }
+      // Humanize: sustained notes get a progressively slower retune.
+      const sustain = Math.min(1, Math.max(0, (this.heldSec - 0.08) / 0.25));
+      const tau = st.retuneMs / 1000 + (st.humanize ?? 0) * 0.15 * sustain;
       const alpha = tau <= 0.0005 ? 1 : 1 - Math.exp(-hopSec / tau);
       this.shiftSemis += (desired - this.shiftSemis) * alpha;
+
+      // Creative layer: transpose + vibrato (fades in after the note onset).
+      const vibC = st.vibratoCents ?? 0;
+      let vib = 0;
+      if (vibC > 0) {
+        this.vibPhase = (this.vibPhase + 2 * Math.PI * (st.vibratoHz ?? 5.5) * hopSec) % (2 * Math.PI);
+        vib = (vibC / 100) * Math.sin(this.vibPhase) * Math.min(1, Math.max(0, (this.heldSec - 0.12) / 0.3));
+      }
+      this.extraSemis = (st.transpose ?? 0) + vib;
     } else {
       this.voiced = false;
       this.confidence = r ? r.confidence : 0;
       this.hasTarget = false;
       this.period = UNVOICED_PERIOD;
+      this.heldSec = 0;
       // Relax correction towards zero during unvoiced segments.
       this.shiftSemis *= Math.exp(-hopSec / 0.03);
     }
-    // Clamp to a musically sane window to avoid formant smearing.
-    const s = Math.max(-7, Math.min(7, this.shiftSemis));
-    this.ratio = Math.pow(2, s / 12);
+    this.ratio = Math.pow(2, this.totalShift() / 12);
+  }
+
+  /** Correction (clamped to a musically sane window) + transpose/vibrato. */
+  private totalShift(): number {
+    const corr = Math.max(-7, Math.min(7, this.shiftSemis));
+    return Math.max(-19, Math.min(19, corr + this.extraSemis));
   }
 
   /** Overlap-add a 2-period Hann grain centred on analysis mark `a`, placed at synthesis mark `s`. */
@@ -205,6 +239,26 @@ class PitchCorrectorProcessor extends AudioWorkletProcessor {
       this.acc[sIdx] += this.inBuf[(a + i) & MASK] * w;
       this.wsum[sIdx] += w;
     }
+  }
+
+  /**
+   * Pitch-synchronous marking: move a predicted analysis mark onto the waveform peak of its period, so each
+   * grain is centred on one glottal pulse. Essential for large shifts (transpose / octave), where grains
+   * barely overlap and an off-pulse grain would carry two pulses (no audible pitch change).
+   */
+  private snapMark(pred: number, T: number): number {
+    const r = Math.floor(T * 0.3);
+    const hi = Math.min(Math.round(pred) + r, this.inPos - Math.ceil(T) - 2);
+    let best = Math.round(pred);
+    let bestV = -Infinity;
+    for (let i = Math.round(pred) - r; i <= hi; i++) {
+      const v = this.inBuf[i & MASK];
+      if (v > bestV) {
+        bestV = v;
+        best = i;
+      }
+    }
+    return best;
   }
 
   private runPsola(): void {
@@ -220,8 +274,10 @@ class PitchCorrectorProcessor extends AudioWorkletProcessor {
     while (this.synthMark <= limit) {
       const T = this.voiced ? this.period : UNVOICED_PERIOD;
       const ratio = this.voiced ? this.ratio : 1;
+      // Pulse-aligned marks only pay off for large shifts; small corrections sound smoother without them.
+      const snap = this.voiced && Math.abs(ratio - 1) > 0.09;
       // Advance analysis marks (period-spaced) to the one nearest the synthesis mark.
-      while (this.anaMark + T * 0.5 < this.synthMark) this.anaMark += T;
+      while (this.anaMark + T * 0.5 < this.synthMark) this.anaMark = snap ? this.snapMark(this.anaMark + T, T) : this.anaMark + T;
       if (this.anaMark - this.synthMark > T) this.anaMark = this.synthMark;
       const a = Math.round(this.anaMark);
       const s = Math.round(this.synthMark);
@@ -273,7 +329,10 @@ class PitchCorrectorProcessor extends AudioWorkletProcessor {
       let wet = dry;
       if (this.psolaRunning) {
         const w = this.wsum[idx];
-        wet = w > 0.1 ? this.acc[idx] / w : this.acc[idx] * 10;
+        // Normalise only where grains overlap (upward shifts). Lowering the pitch spaces the grains further
+        // apart than their windows: dividing by the small window sum there would "un-window" each grain and
+        // bring back the original pulses, cancelling the shift.
+        wet = this.acc[idx] / (w > 1 ? w : 1);
       }
       this.acc[idx] = 0;
       this.wsum[idx] = 0;
@@ -286,10 +345,10 @@ class PitchCorrectorProcessor extends AudioWorkletProcessor {
     // 5. Readout for the UI (~25 Hz).
     if (this.report && currentTime - this.lastReport > 0.04) {
       this.lastReport = currentTime;
-      const corrected = this.voiced ? this.detectedMidi + Math.max(-7, Math.min(7, this.shiftSemis)) : null;
+      const corrected = this.voiced ? this.detectedMidi + this.totalShift() : null;
       this.port.postMessage({
         detectedMidi: this.voiced ? this.detectedMidi : null,
-        targetMidi: this.voiced ? this.targetMidi : null,
+        targetMidi: this.voiced ? this.targetMidi + (this.settings.transpose ?? 0) : null,
         outputMidi: this.settings.enabled ? corrected : this.voiced ? this.detectedMidi : null,
         confidence: this.confidence,
       });

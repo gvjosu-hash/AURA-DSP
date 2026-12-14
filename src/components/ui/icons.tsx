@@ -130,3 +130,9 @@ export const PowerIcon = (p: P) => (
     <path d="M6.3 6.3a8 8 0 1 0 11.4 0" />
   </svg>
 );
+export const AutoTuneIcon = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M3 18h4v-5h4V9h4V5h6" />
+    <path d="M3 9c1.5-2 3-2 4.5 0S10.5 11 12 9" opacity="0.55" />
+  </svg>
+);

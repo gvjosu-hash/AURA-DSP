@@ -5,7 +5,7 @@
  *   1. computeAdaptiveParams(): timbre → parameter mapping (pure, unit-testable, explains its decisions)
  *   2. createAdaptiveSpaceInserts(): builds the Dynamics → Delay → Reverb inserts for a DSPChain
  */
-import type { ChainParams, TimbreProfile } from '../../types/audio';
+import { scaleMask, type ChainParams, type TimbreProfile } from '../../types/audio';
 import { DelayInsert } from './inserts/DelayInsert';
 import { DynamicsInsert } from './inserts/DynamicsInsert';
 import { ReverbInsert } from './inserts/ReverbInsert';
@@ -109,9 +109,12 @@ export function computeAdaptiveParams(profile: TimbreProfile, base: ChainParams)
 
   // ── Key suggestion for the pitch corrector ──
   const pitch = { ...base.pitch };
+  const autotune = { ...base.autotune };
   if (profile.keyConfidence > 0.35 && profile.voicedRatio > 0.2) {
     pitch.key = profile.suggestedKey;
     pitch.scale = profile.suggestedScale;
+    // The Auto-Tune stays off (creative effect) but its notes follow the detected key.
+    autotune.notes = scaleMask(profile.suggestedKey, profile.suggestedScale);
     why.push('Tonalidad sugerida a partir del histograma de notas cantadas.');
   }
 
@@ -121,6 +124,7 @@ export function computeAdaptiveParams(profile: TimbreProfile, base: ChainParams)
       ...base,
       denoise,
       pitch,
+      autotune,
       dynamics: {
         ...base.dynamics,
         hpfHz,

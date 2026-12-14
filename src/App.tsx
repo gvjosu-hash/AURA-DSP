@@ -15,7 +15,7 @@ import { CloseIcon } from './components/ui/icons';
 import { engine, useEngineSnapshot } from './hooks/useEngine';
 import type { BitDepth, ChainParams } from './types/audio';
 
-type Section = 'denoise' | 'pitch' | 'dynamics' | 'delay' | 'reverb';
+type Section = 'denoise' | 'pitch' | 'autotune' | 'dynamics' | 'delay' | 'reverb';
 
 export default function App() {
   const snap = useEngineSnapshot();

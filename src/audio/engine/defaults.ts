@@ -7,6 +7,16 @@ export const DEFAULT_PARAMS: ChainParams = {
   outputGainDb: 0,
   denoise: { enabled: true, reductionDb: 12, sensitivity: 0.5 },
   pitch: { enabled: true, key: 0, scale: 'major', retuneMs: 25, amount: 1 },
+  autotune: {
+    enabled: false,
+    notes: 0xab5, // C major
+    retuneMs: 0,
+    humanize: 0,
+    flex: 0,
+    transpose: 0,
+    vibratoCents: 0,
+    vibratoHz: 5.5,
+  },
   dynamics: {
     enabled: true,
     hpfHz: 100,

@@ -3,8 +3,9 @@ import { delayTimeSec } from '../../audio/engine/inserts/DelayInsert';
 import { useAnimationFrame } from '../../hooks/useAnimationFrame';
 import { engine } from '../../hooks/useEngine';
 import { TapDetector, doubleTap, singleTap } from '../../lib/fxTap';
-import { NOTE_NAMES, SCALES, type ChainParams } from '../../types/audio';
+import { NOTE_NAMES, SCALES, scaleMask, type ChainParams } from '../../types/audio';
 import {
+  AutoTuneIcon,
   CloseIcon,
   DelayIcon,
   DynamicsIcon,
@@ -14,12 +15,13 @@ import {
   TuneIcon,
 } from '../ui/icons';
 import { ACCENT_HEX, ACCENT_LIGHT_HEX, type Accent } from '../ui/ParamSlider';
+import { AutoTuneModule } from './AutoTuneModule';
 import { DenoiseModule } from './DenoiseModule';
 import { DynamicsModule } from './DynamicsModule';
 import { PitchModule } from './PitchModule';
 import { DelayModule, ReverbModule } from './SpaceModules';
 
-type FxId = 'denoise' | 'pitch' | 'dynamics' | 'delay' | 'reverb';
+type FxId = 'denoise' | 'pitch' | 'autotune' | 'dynamics' | 'delay' | 'reverb';
 
 interface FxDef {
   id: FxId;
@@ -49,7 +51,7 @@ const RING_C = 2 * Math.PI * RING_R;
 export function EffectsRack({ params, bpm, onPatch }: EffectsRackProps) {
   const [open, setOpen] = useState<FxId | null>(null);
   const ringRefs = useRef<Partial<Record<FxId, SVGCircleElement | null>>>({});
-  const smooth = useRef<Record<FxId, number>>({ denoise: 0, pitch: 0, dynamics: 0, delay: 0, reverb: 0 });
+  const smooth = useRef<Record<FxId, number>>({ denoise: 0, pitch: 0, autotune: 0, dynamics: 0, delay: 0, reverb: 0 });
 
   // Latest state for the (stable) tap detector callbacks.
   const live = useRef({ open, params, onPatch });
@@ -103,6 +105,29 @@ export function EffectsRack({ params, bpm, onPatch }: EffectsRackProps) {
         return Math.min(1, (Math.abs(r.outputMidi - r.detectedMidi) * 100) / 50);
       },
       panel: <PitchModule bare params={params.pitch} onChange={(p) => onPatch('pitch', p)} />,
+    },
+    {
+      id: 'autotune',
+      label: 'Auto-Tune',
+      subtitle: 'Notas a elección · humanize · flex-tune · transposición · vibrato',
+      accent: 'blue',
+      icon: <AutoTuneIcon width={24} height={24} />,
+      value:
+        (params.autotune.retuneMs === 0 ? 'Robot' : `${params.autotune.retuneMs.toFixed(0)} ms`) +
+        (params.autotune.transpose ? ` ${params.autotune.transpose > 0 ? '+' : ''}${params.autotune.transpose}` : ''),
+      activity: () => {
+        const r = engine.autotuneReadout;
+        if (!playing() || r.detectedMidi === null || r.outputMidi === null) return 0;
+        return Math.min(1, Math.abs(r.outputMidi - r.detectedMidi) / 0.5);
+      },
+      panel: (
+        <AutoTuneModule
+          bare
+          params={params.autotune}
+          tunerMask={scaleMask(params.pitch.key, params.pitch.scale)}
+          onChange={(p) => onPatch('autotune', p)}
+        />
+      ),
     },
     {
       id: 'dynamics',
