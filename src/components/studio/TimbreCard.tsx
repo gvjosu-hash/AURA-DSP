@@ -22,16 +22,18 @@ interface TimbreCardProps {
   onAutoAdjust: (v: boolean) => void;
   onApply: () => void;
   rationale: string[];
+  /** Poeta mode: spoken-voice diagnosis (always adaptive, no musical key). */
+  poet?: boolean;
 }
 
 /** Módulo B: diagnostic card of the vocal timbre profile. */
-export function TimbreCard({ autoAdjust, onAutoAdjust, onApply, rationale }: TimbreCardProps) {
+export function TimbreCard({ autoAdjust, onAutoAdjust, onApply, rationale, poet }: TimbreCardProps) {
   const { profile, analyzing } = useEngineSnapshot();
 
   return (
     <ModuleCard
-      title="Analizador de Timbre"
-      subtitle="F0 · centroide espectral · dinámica · tonalidad"
+      title={poet ? 'Diagnóstico de la Voz' : 'Analizador de Timbre'}
+      subtitle={poet ? 'Tono medio · brillo · dinámica · ruido de fondo' : 'F0 · centroide espectral · dinámica · tonalidad'}
       accent="blue"
       right={analyzing ? <SpinnerIcon width={16} height={16} className="text-aura-muted" /> : undefined}
     >
@@ -97,12 +99,22 @@ export function TimbreCard({ autoAdjust, onAutoAdjust, onApply, rationale }: Tim
               hint={<span className="font-mono">pico {(profile.sibilancePeakHz / 1000).toFixed(1)} kHz</span>}
               meter={{ value: profile.sibilanceRatio / 0.08, accent: 'violet' }}
             />
-            <Stat
-              label="Tonalidad"
-              value={`${NOTE_NAMES[profile.suggestedKey]} ${profile.suggestedScale === 'major' ? 'Mayor' : 'menor'}`}
-              hint={<span className="font-mono">confianza {(profile.keyConfidence * 100).toFixed(0)}%</span>}
-              meter={{ value: profile.keyConfidence, accent: 'mint' }}
-            />
+            {poet ? (
+              <Stat
+                label="Ruido de fondo"
+                value={`${profile.noiseFloorDb.toFixed(0)} dBFS`}
+                hint={<span className="font-mono">SNR {profile.snrDb.toFixed(0)} dB</span>}
+                tone={profile.snrDb < 25 ? 'rose' : undefined}
+                meter={{ value: profile.snrDb / 60, accent: profile.snrDb < 25 ? 'rose' : 'mint' }}
+              />
+            ) : (
+              <Stat
+                label="Tonalidad"
+                value={`${NOTE_NAMES[profile.suggestedKey]} ${profile.suggestedScale === 'major' ? 'Mayor' : 'menor'}`}
+                hint={<span className="font-mono">confianza {(profile.keyConfidence * 100).toFixed(0)}%</span>}
+                meter={{ value: profile.keyConfidence, accent: 'mint' }}
+              />
+            )}
           </div>
 
           <div className="relative flex flex-col gap-3 overflow-hidden rounded-2xl bg-gradient-to-b from-aura-blue/10 to-aura-violet/5 p-3.5 shadow-[0_14px_34px_-24px_#2563EB] ring-1 ring-aura-blue/30">
@@ -110,10 +122,16 @@ export function TimbreCard({ autoAdjust, onAutoAdjust, onApply, rationale }: Tim
               className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-[#60A5FA]/70 to-transparent"
               aria-hidden
             />
-            <Toggle checked={autoAdjust} onChange={onAutoAdjust} label="Auto-ajustar al cargar" accent="blue" />
-            <Button variant="primary" accent="blue" onClick={onApply}>
-              <SparkIcon width={16} height={16} /> Auto-Ajustar Efectos al Timbre
-            </Button>
+            {poet ? (
+              <p className="text-sm font-semibold">Cómo se adapta a tu voz</p>
+            ) : (
+              <>
+                <Toggle checked={autoAdjust} onChange={onAutoAdjust} label="Auto-ajustar al cargar" accent="blue" />
+                <Button variant="primary" accent="blue" onClick={onApply}>
+                  <SparkIcon width={16} height={16} /> Auto-Ajustar Efectos al Timbre
+                </Button>
+              </>
+            )}
             {rationale.length > 0 && (
               <ul className="flex flex-col gap-1.5 text-xs text-aura-muted">
                 {rationale.map((r) => (
@@ -124,10 +142,17 @@ export function TimbreCard({ autoAdjust, onAutoAdjust, onApply, rationale }: Tim
                 ))}
               </ul>
             )}
-            <p className="text-[11px] text-aura-muted/80">
-              Escala sugerida: <span className="font-mono">{SCALES[profile.suggestedScale].label}</span>. Todos los
-              valores siguen siendo editables a mano.
-            </p>
+            {poet ? (
+              <p className="text-[11px] text-aura-muted/80">
+                Nivel, filtro, de-esser y tono medio se calculan de tu grabación; los controles de la voz hablada
+                siguen siendo tuyos.
+              </p>
+            ) : (
+              <p className="text-[11px] text-aura-muted/80">
+                Escala sugerida: <span className="font-mono">{SCALES[profile.suggestedScale].label}</span>. Todos los
+                valores siguen siendo editables a mano.
+              </p>
+            )}
           </div>
         </div>
       )}

@@ -129,6 +129,37 @@ export interface AutoTuneParams {
   vibratoHz: number;
 }
 
+/**
+ * Spoken-voice tone (Poeta mode): shifts the whole voice and scales its intonation around the speaker's
+ * median pitch. TD-PSOLA keeps the formants, so a lower tone sounds like a deeper voice, not a slowed tape.
+ */
+export interface SpeechToneParams {
+  enabled: boolean;
+  /** Constant shift in semitones (−6…+6, fractional). */
+  semitones: number;
+  /** Intonation scale: 0 = monotone, 1 = natural, 2 = twice as expressive. */
+  expression: number;
+  /** Centre of the intonation scaling (MIDI), normally the measured median F0. */
+  centerMidi: number;
+}
+
+/** Voice tone shaping (Poeta mode): body, clarity and density. Zero-latency EQ + soft saturation. */
+export interface VoiceParams {
+  enabled: boolean;
+  /** Low shelf ~150 Hz: chest / body (dB). */
+  bodyDb: number;
+  /** Peaking cut ~320 Hz: removes the "boxy" muddiness (dB, ≤ 0). */
+  mudCutDb: number;
+  /** Peaking ~3.2 kHz: presence / intelligibility (dB). */
+  presenceDb: number;
+  /** High shelf ~10 kHz: air (dB). */
+  airDb: number;
+  /** 0..1 parallel soft saturation (density, warmth). */
+  drive: number;
+  /** Measured loudness of the loud passages (dBFS RMS): drives the saturator at a consistent level. */
+  levelDb: number;
+}
+
 export interface DynamicsParams {
   enabled: boolean;
   hpfHz: number;
@@ -186,6 +217,8 @@ export interface ChainParams {
   denoise: DenoiseParams;
   pitch: PitchParams;
   autotune: AutoTuneParams;
+  speech: SpeechToneParams;
+  voice: VoiceParams;
   dynamics: DynamicsParams;
   delay: DelayParams;
   reverb: ReverbParams;
@@ -208,6 +241,45 @@ export interface MeterReading {
 }
 
 export type BitDepth = 16 | 24;
+
+/** What the app is editing: sung vocals (Estudio) or spoken word / recitation (Poeta). */
+export type AppMode = 'estudio' | 'poeta';
+
+/**
+ * Timing edits of a recitation (Poeta mode), applied before the chain to the take and its AI versions
+ * with one shared time map, so everything stays sample-aligned.
+ */
+export interface TimingParams {
+  enabled: boolean;
+  /** Speaking rate without changing the tone (0.75…1.3). */
+  speed: number;
+  /** Scale of the pauses between phrases (0.4…2). */
+  pauseScale: number;
+  /** Longest pause allowed after scaling (s). */
+  maxPauseSec: number;
+  /** Shortest pause kept between phrases (s). */
+  minPauseSec: number;
+  /** Trim leading / trailing silence to a short margin. */
+  trimEdges: boolean;
+  /** Start every phrase on the beat grid (BPM). */
+  beatSync: boolean;
+  /** Grid step in beats (0.5, 1, 2, 4). */
+  beatDivision: number;
+}
+
+/** A detected phrase (speech between pauses) in seconds, on the original and the edited timeline. */
+export interface TimingPhrase {
+  srcStart: number;
+  srcEnd: number;
+  dstStart: number;
+  dstEnd: number;
+}
+
+export interface TimingResult {
+  phrases: TimingPhrase[];
+  srcDuration: number;
+  dstDuration: number;
+}
 
 /** What the monitor plays: the raw take or the processed chain (A/B comparison). */
 export type MonitorMode = 'original' | 'processed';

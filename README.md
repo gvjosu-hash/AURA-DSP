@@ -27,6 +27,10 @@ src/
 │   │   ├── separate.worker.ts    HT-Demucs vía onnxruntime-web (WebGPU o WASM multihilo)
 │   │   ├── dfGlue.ts             glue mínimo del wasm de DeepFilterNet
 │   │   └── resample.ts           remuestreo sinc enventanado de fase cero
+│   ├── timing/            Modo Poeta: tiempo de la recitación
+│   │   ├── timeline.ts           detección de frases, mapa de tiempo, plan WSOLA (puro, probado en Node)
+│   │   ├── timing.worker.ts      plan + render en segundo plano
+│   │   └── TimingProcessor.ts    fachada (un trabajo nuevo reemplaza al anterior)
 │   ├── worklets/          Hilo de audio
 │   │   ├── DenoiseWorklet.ts         reducción de ruido STFT (perfil aprendido + Ephraim-Malah)
 │   │   ├── PitchCorrectorWorklet.ts  Módulo C: YIN + TD-PSOLA, latencia fija y compensada
@@ -36,9 +40,11 @@ src/
 │       ├── AudioEngine.ts         fachada única para la UI (snapshot para useSyncExternalStore)
 │       ├── AudioTrackChannel.ts   canal de pista: clip → entrada → DSPChain → fader
 │       ├── DSPChain.ts            rack de inserts reordenable
-│       ├── inserts/               Denoise · Pitch · Dynamics · Delay · Reverb (BaseInsert con bypass sin clics)
+│       ├── inserts/               Denoise · Pitch · Voice · Dynamics · Delay · Reverb (BaseInsert con bypass sin clics)
 │       ├── compressorLatency.ts   mide el look-ahead del DynamicsCompressor del navegador
 │       ├── AdaptiveSpaceChain.ts  Módulo D: timbre → parámetros (con explicación)
+│       ├── PoetChain.ts           Modo Poeta: macros (Potencia, Claridad…) → parámetros de la cadena
+│       ├── loudness.ts            LUFS integrados (BS.1770) + normalización con limitador
 │       ├── impulseResponse.ts     IR estéreo procedural (determinista)
 │       ├── MasterBus.ts           limitador de seguridad + analizadores
 │       ├── Transport.ts · Metronome.ts · MicRecorder.ts
@@ -61,6 +67,23 @@ src/
 - **Auto-Tune controlable** (`components/studio/AutoTuneModule.tsx`): apagado por defecto. Comparte un único `PitchCorrectorWorklet` con la Afinación automática (`tuneSettings`): cuando el Auto-Tune está activo tiene prioridad y la Afinación queda en pausa, así no se suma latencia. Añade: notas destino elegidas a mano, Retune Speed 0–200 ms (0 = robot), Humanize (retune más lento en notas sostenidas), Flex-Tune (solo corrige notas cantadas cerca del destino), transposición ±12 semitonos y vibrato sintético. Incluye estilos predefinidos (Robot, Pop, Natural, Vibrato, Octava −) y un trazo de afinación en vivo. Para desplazamientos grandes, las marcas PSOLA se alinean al pulso de cada periodo. La exportación sigue alineada al sample.
 - **Rack de efectos táctil** (`components/studio/EffectsRack.tsx`, gramática en `lib/fxTap.ts`): círculos deslizables bajo la pista en orden de señal. 1 toque activa y abre la configuración · otro toque la cierra (el efecto sigue activo) · 2 toques seguidos lo desactivan. El anillo de cada círculo muestra la actividad en vivo (reducción de ruido, corrección de tono, compresión, mezcla). El doble toque se resuelve sin esperar: el primer toque se aplica al instante.
 - **Intensidad** (Sutil · Equilibrado · Potente): escala los parámetros adaptativos (reducción, ratio y umbral de compresión, velocidad de afinación, mezclas de delay/reverb) a partir de los valores de referencia, sin acumularse al cambiar de nivel.
+
+### Modo Poeta (voz hablada)
+Selector **Canto · Poeta** arriba de la página. Poeta trabaja la voz hablada (poesía, recitación, spoken word) con
+la misma cadena, otra lógica y su propio rack de círculos (misma gramática de toques):
+
+| Círculo | Qué hace |
+|---|---|
+| **Potencia** | Compresión para voz (1.8:1 → 6:1), cuerpo de pecho (shelf 150 Hz), calidez/densidad (saturación en paralelo) y **volumen final al exportar**: Audiolibro −19, Podcast −16 o Redes −14 LUFS (BS.1770, limitador a −1.5 dBFS). |
+| **Claridad** | Presencia a 3.2 kHz, quita la "caja" a 320 Hz, aire a 10 kHz, filtro bajo según tu tono, de-esser en tu frecuencia de eses, y quitar ruido (espectral o IA). |
+| **Afinación** | Sin notas ni efecto robot: mueve el tono de toda la voz (±6 semitonos, conserva el timbre) y escala la entonación alrededor de tu tono medio (0 % monótona → 200 % expresiva). |
+| **Tiempo** | Velocidad al hablar 75–130 % sin cambiar el tono (WSOLA), pausas entre frases 40–200 % con mínimo y máximo, recorte de silencios, y **frases al pulso** (BPM, ½ pulso a compás). Muestra el mapa de frases original → editado. |
+| **Ambiente** | Cabina, Sala, Teatro o Catedral con cantidad ajustable. |
+
+- **Estilos** de un toque: Natural, Narrador, Slam, Íntimo, Teatral (todo sigue editable).
+- El nivel de entrada se calibra solo con la grabación (pasajes fuertes a −20 dBFS RMS), así cada macro se comporta igual en cualquier micrófono; el diagnóstico explica cada ajuste.
+- **Tiempo** calcula un único plan de granos sobre la voz que procesa la cadena y lo aplica a la toma, a la voz aislada y a la voz limpiada por IA: todo queda alineado y el A/B sigue comparando a la muestra. Con valores neutros el audio sale idéntico (ventanas Hann al 50 % suman 1).
+- Probado: la entonación y el tono se desplazan exactamente lo pedido (−2 st → −1.99 st por fotograma), la velocidad conserva el tono, las frases caen exactamente en la rejilla del BPM y la exportación llega al LUFS elegido (−16.0 / −14.0).
 
 ### IA en el dispositivo (opcional, se descarga una vez)
 | Función | Modelo | Tamaño | Licencia |

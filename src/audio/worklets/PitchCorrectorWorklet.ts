@@ -183,15 +183,19 @@ class PitchCorrectorProcessor extends AudioWorkletProcessor {
       this.confidence = r.confidence;
       this.detectedMidi = midi;
       this.period = sampleRate / f0;
+      const st = this.settings;
       const prevTarget = this.hasTarget ? this.targetMidi : NaN;
-      this.targetMidi = this.chooseTarget(midi);
+      if (st.speech) {
+        // Spoken voice: scale the intonation contour around the speaker's centre, never snap to notes.
+        const c = st.centerMidi ?? midi;
+        this.targetMidi = c + (midi - c) * (st.expression ?? 1);
+      } else this.targetMidi = this.chooseTarget(midi);
       this.hasTarget = true;
       this.heldSec = this.targetMidi === prevTarget ? this.heldSec + hopSec : 0;
 
-      const st = this.settings;
       let desired = (this.targetMidi - midi) * st.amount;
       // Flex-Tune: leave notes that are far from the target (slides, expressive bends) uncorrected.
-      const flex = st.flex ?? 0;
+      const flex = st.speech ? 0 : st.flex ?? 0;
       if (flex > 0) {
         const dev = Math.abs(this.targetMidi - midi);
         const thr = 0.5 - 0.42 * flex;

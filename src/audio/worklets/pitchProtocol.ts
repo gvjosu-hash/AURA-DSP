@@ -31,6 +31,13 @@ export interface PitchProcessorSettings {
   /** Synthetic vibrato depth in cents (0 = off) and rate in Hz. */
   vibratoCents?: number;
   vibratoHz?: number;
+  /**
+   * Spoken-voice mode (Poeta): no scale snapping. The intonation is scaled around `centerMidi` by
+   * `expression` (0 = monotone, 1 = natural, 2 = exaggerated); `transpose` shifts the whole voice.
+   */
+  speech?: boolean;
+  expression?: number;
+  centerMidi?: number;
 }
 
 export interface PitchProcessorOptions {

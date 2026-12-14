@@ -89,12 +89,12 @@ export function WaveformView() {
   // Invalidate the cached envelope when the clip changes.
   useEffect(() => {
     cache.current.key = '';
-  }, [snap.clipVersion]);
+  }, [snap.clipVersion, snap.timelineVersion]);
 
   const bitmaps = (w: number, h: number, dpr: number, mode: 'processed' | 'original') => {
     const clip = engine.clip;
     if (!clip) return null;
-    const key = `${snap.clipVersion}|${w}|${h}|${dpr}|${mode}`;
+    const key = `${snap.clipVersion}:${snap.timelineVersion}|${w}|${h}|${dpr}|${mode}`;
     if (cache.current.key === key && cache.current.dim && cache.current.lit) return cache.current;
     const W = Math.round(w * dpr);
     const H = Math.round(h * dpr);

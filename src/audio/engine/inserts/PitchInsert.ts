@@ -1,4 +1,4 @@
-import { scaleMask, type AutoTuneParams, type PitchParams, type PitchReadout } from '../../../types/audio';
+import { scaleMask, type AutoTuneParams, type PitchParams, type PitchReadout, type SpeechToneParams } from '../../../types/audio';
 import {
   PITCH_PROCESSOR_NAME,
   pitchLatencySamples,
@@ -20,6 +20,27 @@ export function pitchSettings(p: PitchParams): PitchProcessorSettings {
     transpose: 0,
     vibratoCents: 0,
     vibratoHz: 5.5,
+    speech: false,
+    expression: 1,
+    centerMidi: 60,
+  };
+}
+
+/** Spoken voice (Poeta): tone shift + intonation scaling around the speaker's median pitch. */
+export function speechSettings(p: SpeechToneParams): PitchProcessorSettings {
+  return {
+    enabled: p.enabled,
+    mask: 0xfff,
+    retuneMs: 35,
+    amount: 1,
+    humanize: 0,
+    flex: 0,
+    transpose: p.semitones,
+    vibratoCents: 0,
+    vibratoHz: 5.5,
+    speech: true,
+    expression: p.expression,
+    centerMidi: p.centerMidi,
   };
 }
 
@@ -35,20 +56,27 @@ export function autoTuneSettings(p: AutoTuneParams): PitchProcessorSettings {
     transpose: p.transpose,
     vibratoCents: p.vibratoCents,
     vibratoHz: p.vibratoHz,
+    speech: false,
+    expression: 1,
+    centerMidi: 60,
   };
 }
 
 export interface TuneParams {
   pitch: PitchParams;
   autotune: AutoTuneParams;
+  speech: SpeechToneParams;
 }
 
 /**
  * The automatic tuner and the Auto-Tune share ONE worklet (one latency, one detector): running both in
- * series would only re-correct an already corrected voice. When the Auto-Tune is on it takes priority.
+ * series would only re-correct an already corrected voice. Priority: Auto-Tune, then the spoken-voice tone
+ * (Poeta mode), then the automatic tuner.
  */
 export function tuneSettings(t: TuneParams): PitchProcessorSettings {
-  return t.autotune.enabled ? autoTuneSettings(t.autotune) : pitchSettings(t.pitch);
+  if (t.autotune.enabled) return autoTuneSettings(t.autotune);
+  if (t.speech.enabled) return speechSettings(t.speech);
+  return pitchSettings(t.pitch);
 }
 
 /**

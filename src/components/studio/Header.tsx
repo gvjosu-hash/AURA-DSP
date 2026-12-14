@@ -23,14 +23,21 @@ export function Header({ canExport, exporting, bitDepth, onBitDepth, onExport }:
               className="relative flex h-9 w-9 items-center justify-center rounded-xl shadow-[inset_0_1px_0_rgb(255_255_255/0.35)]"
               style={{ background: 'conic-gradient(from 210deg, #2563EB, #7C3AED, #3B82F6, #2563EB)' }}
             >
-              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="white" strokeWidth="2.2" strokeLinecap="round">
+              <svg
+                viewBox="0 0 24 24"
+                width="20"
+                height="20"
+                fill="none"
+                stroke="white"
+                strokeWidth="2.2"
+                strokeLinecap="round"
+              >
                 <path d="M4 12h1.5M8 8v8M12 5v14M16 9v6M19.5 12H20" />
               </svg>
             </div>
           </div>
           <h1 className="font-display text-lg font-bold tracking-tight whitespace-nowrap sm:text-xl">
-            AURA{' '}
-            <span className="bg-gradient-to-r from-[#60A5FA] to-[#A78BFA] bg-clip-text text-transparent">DSP</span>
+            AURA <span className="bg-gradient-to-r from-[#60A5FA] to-[#A78BFA] bg-clip-text text-transparent">DSP</span>
           </h1>
         </div>
 

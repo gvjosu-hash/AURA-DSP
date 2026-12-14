@@ -3,13 +3,14 @@
  * AudioTrackChannel, transport, recorder, metronome and analyser. Exposes an immutable snapshot for
  * React (useSyncExternalStore) plus direct analyser taps for 60 fps canvas drawing.
  */
-import type { BitDepth, ChainParams, MonitorMode, PitchReadout, TimbreProfile } from '../../types/audio';
+import type { BitDepth, ChainParams, MonitorMode, PitchReadout, TimbreProfile, TimingParams, TimingResult } from '../../types/audio';
 import type { DenoiseReadout } from '../worklets/denoiseProtocol';
 import { TimbreAnalyzer } from '../analysis/TimbreAnalyzer';
 import { denoiseWithAi, separateVoice, type AiRun } from '../ai/AiProcessor';
 import { deleteModel, downloadModel, isModelReady, type ModelId } from '../ai/modelStore';
 import { AudioTrackChannel } from './AudioTrackChannel';
-import { DEFAULT_BPM, DEFAULT_PARAMS } from './defaults';
+import { TimingProcessor } from '../timing/TimingProcessor';
+import { DEFAULT_BPM, DEFAULT_PARAMS, DEFAULT_TIMING } from './defaults';
 import { MasterBus } from './MasterBus';
 import { Metronome } from './Metronome';
 import { MicRecorder } from './MicRecorder';
@@ -34,6 +35,17 @@ export interface AiState {
   isolate: boolean;
 }
 
+export interface TimingState {
+  /** off: no timing edits · working: re-timing in progress · ready: the track plays the re-timed take. */
+  status: 'off' | 'working' | 'ready' | 'error';
+  result: TimingResult | null;
+}
+
+export interface ExportOptionsUI {
+  /** Normalise the export to this integrated loudness (LUFS); null keeps the level. */
+  loudnessLufs?: number | null;
+}
+
 export interface EngineSnapshot {
   status: EngineStatus;
   error: string | null;
@@ -51,6 +63,10 @@ export interface EngineSnapshot {
   /** A/B monitor: untouched take vs processed chain. */
   monitor: MonitorMode;
   ai: AiState;
+  /** Recitation timing (Poeta mode). */
+  timing: TimingState;
+  /** Bumped whenever the audio on the timeline changes (new clip or re-timing): waveform refresh. */
+  timelineVersion: number;
 }
 
 type AudioSessionNavigator = Navigator & { audioSession?: { type: string } };
@@ -105,7 +121,22 @@ export class AudioEngine {
       separate: { status: 'idle', progress: 0 },
       isolate: false,
     },
+    timing: { status: 'off', result: null },
+    timelineVersion: 0,
   };
+
+  // ── Timing (Poeta mode) ──
+  /** The take as loaded/recorded (original timeline). The track may play a re-timed version of it. */
+  private take: AudioBuffer | null = null;
+  private timingParams: TimingParams = DEFAULT_TIMING;
+  private readonly timingProc = new TimingProcessor();
+  private timingTimer: ReturnType<typeof setTimeout> | null = null;
+  private timingGen = 0;
+  /** Key of the inputs of the last requested (or applied) timeline, to skip redundant work. */
+  private timingKey = '';
+  private timingPending: Promise<void> | null = null;
+  /** Buffers currently on the track (re-timed or original), used by the export. */
+  private current: { take: AudioBuffer; base: AudioBuffer | null; clean: AudioBuffer | null } | null = null;
 
   // ── AI pre-processing state (per clip) ──
   private vocals: { clip: number; buffer: AudioBuffer } | null = null;
@@ -205,14 +236,19 @@ export class AudioEngine {
     await this.init();
     this.transport?.stop();
     this.resetAiForNewClip();
+    this.take = buffer;
+    this.timingKey = '';
+    this.current = { take: buffer, base: null, clean: null };
     this.track?.setClip(buffer);
     this.track?.setNoiseProfile(null);
     this.update({
       clipName: name,
       duration: buffer.duration,
       clipVersion: this.snap.clipVersion + 1,
+      timelineVersion: this.snap.timelineVersion + 1,
       analyzing: true,
       profile: null,
+      timing: { status: this.timingParams.enabled ? 'working' : 'off', result: null },
     });
     try {
       const profile = await this.analyzer.analyze(buffer);
@@ -226,6 +262,7 @@ export class AudioEngine {
     }
   }
 
+  /** What the track plays (the re-timed take in Poeta mode). */
   get clip(): AudioBuffer | null {
     return this.track?.clip ?? null;
   }
@@ -339,7 +376,7 @@ export class AudioEngine {
       this.vocals = null;
       this.setAi({ separate: { status: 'idle', progress: 0 } });
     }
-    this.pushAiSources();
+    this.syncTrack();
   }
 
   /** Work on the AI-isolated voice (HT-Demucs) instead of the full take. */
@@ -362,24 +399,106 @@ export class AudioEngine {
 
   /** The buffer the chain processes: the isolated voice when available and wanted, else the take. */
   private processingBase(): { buffer: AudioBuffer; key: string } | null {
-    const clip = this.clip;
+    const clip = this.take;
     if (!clip) return null;
     const v = this.snap.ai.isolate && this.vocals?.clip === this.snap.clipVersion ? this.vocals.buffer : null;
     return { buffer: v ?? clip, key: `${this.snap.clipVersion}:${v ? 'voz' : 'toma'}` };
   }
 
-  private pushAiSources(): void {
+  // ── Timing (Poeta mode) ──
+  /** Recitation timing edits; `enabled: false` plays the take as recorded. */
+  setTiming(p: TimingParams): void {
+    this.timingParams = p;
+    this.syncTrack();
+  }
+
+  /**
+   * Put the right buffers on the track: the take (or isolated voice) and the AI-cleaned voice, re-timed
+   * together through one plan when timing edits are on. Re-timing runs in a worker, debounced.
+   */
+  private syncTrack(): void {
+    const take = this.take;
     const base = this.processingBase();
-    const vocals = base && base.buffer !== this.clip ? base.buffer : null;
-    const clean = base && this.aiClean?.key === base.key ? this.aiClean.buffer : null;
-    const changed = this.track?.setAiSources(vocals, clean) ?? false;
-    // Sources are one-shot: restart in place so the change is heard immediately.
-    if (changed && this.transport?.state === 'playing') this.transport.seek(this.transport.position);
+    if (!take || !base) return;
+    const vocals = base.buffer !== take ? base.buffer : null;
+    const clean = this.aiClean?.key === base.key ? this.aiClean.buffer : null;
+    const t = this.timingParams;
+    const key = t.enabled
+      ? JSON.stringify([this.snap.clipVersion, base.key, !!clean, t, t.beatSync ? this.bpm : 0])
+      : `off:${this.snap.clipVersion}:${base.key}:${!!clean}`;
+    if (key === this.timingKey) return;
+    this.timingKey = key;
+    const gen = ++this.timingGen;
+    if (this.timingTimer) clearTimeout(this.timingTimer);
+    this.timingTimer = null;
+
+    if (!t.enabled) {
+      this.timingPending = null;
+      this.setTrackBuffers(take, vocals, clean);
+      this.update({ timing: { status: 'off', result: null } });
+      return;
+    }
+    this.update({ timing: { status: 'working', result: this.snap.timing.result } });
+    this.timingPending = new Promise<void>((done) => {
+      this.timingTimer = setTimeout(() => {
+        this.timingTimer = null;
+        const list = [take, vocals, clean].filter((b): b is AudioBuffer => !!b);
+        this.timingProc
+          .process(base.buffer, list, t, this.bpm)
+          .then((r) => {
+            if (gen !== this.timingGen) return;
+            if (r.identity) this.setTrackBuffers(take, vocals, clean);
+            else {
+              let i = 0;
+              const tt = r.buffers[i++];
+              const tv = vocals ? r.buffers[i++] : null;
+              const tc = clean ? r.buffers[i++] : null;
+              this.setTrackBuffers(tt, tv, tc);
+            }
+            this.update({ timing: { status: 'ready', result: r.result } });
+          })
+          .catch((err) => {
+            if (err instanceof DOMException && err.name === 'AbortError') return;
+            if (gen !== this.timingGen) return;
+            this.timingKey = '';
+            this.setTrackBuffers(take, vocals, clean);
+            this.update({
+              timing: { status: 'error', result: null },
+              error: `Ajuste de tiempo fallido: ${err instanceof Error ? err.message : String(err)}`,
+            });
+          })
+          .finally(() => {
+            if (gen === this.timingGen) this.timingPending = null;
+            done();
+          });
+      }, 180);
+    });
+  }
+
+  private setTrackBuffers(take: AudioBuffer, base: AudioBuffer | null, clean: AudioBuffer | null): void {
+    this.current = { take, base, clean };
+    const track = this.track;
+    if (!track) return;
+    const transport = this.transport;
+    const playing = transport?.state === 'playing';
+    const pos = transport?.position ?? 0;
+    const prevDur = track.clip?.duration ?? take.duration;
+    const clipChanged = track.clip !== take;
+    if (clipChanged) track.setClip(take);
+    const aiChanged = track.setAiSources(base, clean);
+    if (clipChanged) {
+      this.update({ duration: take.duration, timelineVersion: this.snap.timelineVersion + 1 });
+    }
+    if (!clipChanged && !aiChanged) return;
+    // Sources are one-shot: restart in place (proportionally when the timeline length changed).
+    const next = clipChanged && prevDur > 0 ? Math.min(take.duration, (pos * take.duration) / prevDur) : pos;
+    if (playing) transport!.seek(next);
+    else if (clipChanged && transport && transport.position > take.duration) transport.seek(take.duration);
   }
 
   /** Start / cancel the AI jobs the current state calls for. */
   private refreshAi(): void {
-    const clip = this.clip;
+    const clip = this.take;
     const ai = this.snap.ai;
     if (!clip) return;
     const version = this.snap.clipVersion;
@@ -398,7 +517,7 @@ export class AudioEngine {
           this.vocals = { clip: version, buffer };
           this.separateRun = null;
           this.setAi({ separate: { status: 'ready', progress: 1, backend } });
-          this.pushAiSources();
+          this.syncTrack();
           this.refreshAi();
           void this.reanalyze();
         })
@@ -435,7 +554,7 @@ export class AudioEngine {
           this.denoiseRun = null;
           this.aiClean = { key, buffer };
           this.setAi({ denoise: { status: 'ready', progress: 1 } });
-          this.pushAiSources();
+          this.syncTrack();
         })
         .catch((err) => {
           if (err instanceof DOMException && err.name === 'AbortError') return;
@@ -446,7 +565,7 @@ export class AudioEngine {
     } else if (this.aiClean?.key === base.key && ai.denoise.status !== 'ready') {
       this.setAi({ denoise: { status: 'ready', progress: 1 } });
     }
-    this.pushAiSources();
+    this.syncTrack();
   }
 
   /** Re-run the timbre analysis on what the chain processes (isolated voice or take). */
@@ -469,6 +588,7 @@ export class AudioEngine {
     this.bpm = bpm;
     this.metronome?.setBpm(bpm);
     this.track?.setBpm(bpm, this.params);
+    if (this.timingParams.enabled && this.timingParams.beatSync) this.syncTrack();
   }
 
   // ── Meters ──
@@ -543,18 +663,21 @@ export class AudioEngine {
   }
 
   // ── Export ──
-  async exportWav(bitDepth: BitDepth): Promise<ExportResult | null> {
-    const clip = this.clip;
-    if (!clip || this.snap.exporting) return null;
+  async exportWav(bitDepth: BitDepth, opts: ExportOptionsUI = {}): Promise<ExportResult | null> {
+    if (!this.take || this.snap.exporting) return null;
     this.update({ exporting: true });
     try {
-      const res = await renderOffline(clip, this.params, {
+      // Export exactly what is heard: wait for a pending re-timing first.
+      if (this.timingPending) await this.timingPending;
+      const cur = this.current ?? { take: this.take, base: null, clean: null };
+      const res = await renderOffline(cur.take, this.params, {
         bitDepth,
         bpm: this.bpm,
         sampleRate: 44100,
         noiseProfile: this.snap.profile?.noise ?? null,
-        aiBase: this.exportAiBase(),
-        aiClean: this.exportAiClean(),
+        aiBase: cur.base,
+        aiClean: cur.clean,
+        loudnessLufs: opts.loudnessLufs ?? null,
       });
       const base = (this.snap.clipName ?? 'aura').replace(/\.[^.]+$/, '');
       downloadBlob(res.blob, `${base}-aura-${bitDepth}bit.wav`);
@@ -565,15 +688,6 @@ export class AudioEngine {
     } finally {
       this.update({ exporting: false });
     }
-  }
-
-  private exportAiBase(): AudioBuffer | null {
-    const base = this.processingBase();
-    return base && base.buffer !== this.clip ? base.buffer : null;
-  }
-  private exportAiClean(): AudioBuffer | null {
-    const base = this.processingBase();
-    return base && this.aiClean?.key === base.key ? this.aiClean.buffer : null;
   }
 
   reportError(message: string): void {
@@ -591,6 +705,8 @@ export class AudioEngine {
     this.track?.dispose();
     this.master?.dispose();
     this.analyzer.dispose();
+    this.timingProc.dispose();
+    if (this.timingTimer) clearTimeout(this.timingTimer);
     await this.ctx?.close();
     this.ctx = null;
     this.initPromise = null;

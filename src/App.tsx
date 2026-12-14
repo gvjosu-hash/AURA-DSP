@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   INTENSITY_LABEL,
   applyIntensity,
@@ -7,10 +7,20 @@ import {
   type Intensity,
 } from './audio/engine/AdaptiveSpaceChain';
 import { DEFAULT_BPM, DEFAULT_PARAMS } from './audio/engine/defaults';
+import {
+  DEFAULT_POET,
+  POET_STYLES,
+  derivePoetParams,
+  poetLoudness,
+  type PoetSettings,
+  type PoetStyleId,
+} from './audio/engine/PoetChain';
 import { ABSwitch, PlayAsButton, useTransportShortcuts } from './components/studio/ABMonitor';
 import { EffectsRack } from './components/studio/EffectsRack';
 import { Header } from './components/studio/Header';
 import { Meters } from './components/studio/Meters';
+import { ModeTabs } from './components/studio/ModeTabs';
+import { PoetRack } from './components/studio/PoetRack';
 import { SourcePanel } from './components/studio/SourcePanel';
 import { SpectrumView } from './components/studio/SpectrumView';
 import { TimbreCard } from './components/studio/TimbreCard';
@@ -19,9 +29,38 @@ import { ModuleCard } from './components/ui/controls';
 import { ParamSlider } from './components/ui/ParamSlider';
 import { CloseIcon } from './components/ui/icons';
 import { engine, useEngineSnapshot } from './hooks/useEngine';
-import type { BitDepth, ChainParams } from './types/audio';
+import type { AppMode, BitDepth, ChainParams } from './types/audio';
 
 type Section = 'denoise' | 'pitch' | 'autotune' | 'dynamics' | 'delay' | 'reverb';
+
+/** Saved settings are merged over the defaults, so new fields added later keep working. */
+function loadPoet(): PoetSettings {
+  try {
+    const raw = localStorage.getItem('aura-poet');
+    if (!raw) return DEFAULT_POET;
+    const v = JSON.parse(raw) as Partial<PoetSettings>;
+    const d = DEFAULT_POET;
+    return {
+      ...d,
+      ...v,
+      potencia: { ...d.potencia, ...v.potencia },
+      claridad: { ...d.claridad, ...v.claridad, denoise: { ...d.claridad.denoise, ...v.claridad?.denoise } },
+      afinacion: { ...d.afinacion, ...v.afinacion },
+      tiempo: { ...d.tiempo, ...v.tiempo },
+      ambiente: { ...d.ambiente, ...v.ambiente },
+    };
+  } catch {
+    return DEFAULT_POET;
+  }
+}
+
+function loadMode(): AppMode {
+  try {
+    return localStorage.getItem('aura-mode') === 'poeta' ? 'poeta' : 'estudio';
+  } catch {
+    return 'estudio';
+  }
+}
 
 export default function App() {
   const snap = useEngineSnapshot();
@@ -34,6 +73,10 @@ export default function App() {
   const [rationale, setRationale] = useState<string[]>([]);
   const [bitDepth, setBitDepth] = useState<BitDepth>(24);
   const [notice, setNotice] = useState<string | null>(null);
+  const [mode, setMode] = useState<AppMode>(loadMode);
+  const [poet, setPoet] = useState<PoetSettings>(loadPoet);
+  const [poetStyle, setPoetStyle] = useState<PoetStyleId | null>(null);
+  const isPoet = mode === 'poeta';
   const autoRef = useRef(autoAdjust);
   autoRef.current = autoAdjust;
   useTransportShortcuts();
@@ -47,8 +90,30 @@ export default function App() {
     return () => window.removeEventListener('pointerdown', unlock);
   }, []);
 
+  // Poeta mode: the recitation macros mapped onto the chain, adapted to the measured voice.
+  const poetDerived = useMemo(() => derivePoetParams(poet, snap.profile), [poet, snap.profile]);
+  const activeParams = isPoet ? poetDerived.params : params;
+
   // Push parameter changes to the engine (the engine diffs internally).
-  useEffect(() => engine.applyParams(params), [params]);
+  useEffect(() => engine.applyParams(activeParams), [activeParams]);
+  useEffect(() => engine.setTiming(isPoet ? poet.tiempo : { ...poet.tiempo, enabled: false }), [isPoet, poet.tiempo]);
+  useEffect(() => {
+    try {
+      localStorage.setItem('aura-mode', mode);
+      localStorage.setItem('aura-poet', JSON.stringify(poet));
+    } catch {
+      /* private mode */
+    }
+  }, [mode, poet]);
+
+  const updatePoet = useCallback((update: (prev: PoetSettings) => PoetSettings) => {
+    setPoet(update);
+    setPoetStyle(null);
+  }, []);
+  const applyStyle = useCallback((id: PoetStyleId) => {
+    setPoet((prev) => POET_STYLES[id].apply(prev));
+    setPoetStyle(id);
+  }, []);
   useEffect(() => engine.setBpm(bpm), [bpm]);
 
   const applyAdaptive = useCallback(() => {
@@ -81,10 +146,11 @@ export default function App() {
   }, []);
 
   const onExport = async () => {
-    const res = await engine.exportWav(bitDepth);
+    const res = await engine.exportWav(bitDepth, { loudnessLufs: isPoet ? poetLoudness(poet) : null });
     if (res) {
+      const lufs = Number.isFinite(res.lufs) ? ` · ${res.lufs.toFixed(1)} LUFS` : '';
       setNotice(
-        `WAV exportado · 44.1 kHz / ${bitDepth}-bit · ${res.durationSec.toFixed(1)} s · pico ${res.peakDb.toFixed(1)} dBFS`,
+        `WAV exportado · 44.1 kHz / ${bitDepth}-bit · ${res.durationSec.toFixed(1)} s · pico ${res.peakDb.toFixed(1)} dBFS${lufs}`,
       );
     }
   };
@@ -106,6 +172,9 @@ export default function App() {
       />
 
       <main className="safe-bottom mx-auto grid max-w-7xl grid-cols-1 gap-4 px-3 py-4 sm:px-6 sm:py-6 lg:grid-cols-12">
+        <div className="order-0 lg:col-span-12">
+          <ModeTabs mode={mode} onMode={setMode} />
+        </div>
         {/* Mobile: one column in workflow order (display:contents + order). Desktop: two independent stacks. */}
         <div className="contents lg:col-span-4 lg:flex lg:flex-col lg:gap-4">
           <div className="order-1">
@@ -116,14 +185,19 @@ export default function App() {
               autoAdjust={autoAdjust}
               onAutoAdjust={setAutoAdjust}
               onApply={applyAdaptive}
-              rationale={rationale}
+              rationale={isPoet ? (snap.profile ? poetDerived.rationale : []) : rationale}
+              poet={isPoet}
             />
           </div>
         </div>
 
         <div className="contents lg:col-span-8 lg:flex lg:flex-col lg:gap-4">
           <div className="order-2">
-            <ModuleCard title="Pista Vocal" subtitle={snap.clipName ?? 'Sin audio cargado'} accent="blue">
+            <ModuleCard
+              title={isPoet ? 'Recitación' : 'Pista Vocal'}
+              subtitle={snap.clipName ?? (isPoet ? 'Sube o graba tu poema' : 'Sin audio cargado')}
+              accent={isPoet ? 'rose' : 'blue'}
+            >
               <div className="flex flex-col gap-5">
                 <WaveformView />
                 <div className="relative pt-4">
@@ -131,13 +205,24 @@ export default function App() {
                     className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-aura-border to-transparent"
                     aria-hidden
                   />
-                  <EffectsRack
-                    params={params}
-                    bpm={bpm}
-                    onPatch={patch}
-                    intensity={intensity}
-                    onIntensity={changeIntensity}
-                  />
+                  {isPoet ? (
+                    <PoetRack
+                      settings={poet}
+                      onChange={updatePoet}
+                      style={poetStyle}
+                      onStyle={applyStyle}
+                      bpm={bpm}
+                      onBpm={setBpm}
+                    />
+                  ) : (
+                    <EffectsRack
+                      params={params}
+                      bpm={bpm}
+                      onPatch={patch}
+                      intensity={intensity}
+                      onIntensity={changeIntensity}
+                    />
+                  )}
                 </div>
               </div>
             </ModuleCard>
@@ -161,19 +246,23 @@ export default function App() {
               </div>
               <div className="mt-4 grid gap-4 sm:grid-cols-2">
                 <ParamSlider
-                  label="Ganancia de entrada"
-                  value={params.inputGainDb}
+                  label={isPoet ? 'Ganancia de entrada (ajuste)' : 'Ganancia de entrada'}
+                  value={isPoet ? poet.inputTrimDb : params.inputGainDb}
                   min={-24}
                   max={24}
                   step={0.5}
                   unit="dB"
                   defaultValue={0}
                   format={(v) => `${v > 0 ? '+' : ''}${v.toFixed(1)}`}
-                  onChange={(inputGainDb) => setParams((prev) => ({ ...prev, inputGainDb }))}
+                  onChange={(v) =>
+                    isPoet
+                      ? setPoet((prev) => ({ ...prev, inputTrimDb: v }))
+                      : setParams((prev) => ({ ...prev, inputGainDb: v }))
+                  }
                 />
                 <ParamSlider
                   label="Salida"
-                  value={params.outputGainDb}
+                  value={isPoet ? poet.outputGainDb : params.outputGainDb}
                   min={-24}
                   max={12}
                   step={0.5}
@@ -181,7 +270,11 @@ export default function App() {
                   accent="violet"
                   defaultValue={0}
                   format={(v) => `${v > 0 ? '+' : ''}${v.toFixed(1)}`}
-                  onChange={(outputGainDb) => setParams((prev) => ({ ...prev, outputGainDb }))}
+                  onChange={(v) =>
+                    isPoet
+                      ? setPoet((prev) => ({ ...prev, outputGainDb: v }))
+                      : setParams((prev) => ({ ...prev, outputGainDb: v }))
+                  }
                 />
               </div>
             </ModuleCard>

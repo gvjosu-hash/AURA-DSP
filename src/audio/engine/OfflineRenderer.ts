@@ -5,6 +5,7 @@
 import type { BitDepth, ChainParams, NoiseProfile } from '../../types/audio';
 import { AudioTrackChannel } from './AudioTrackChannel';
 import { delayTimeSec } from './inserts/DelayInsert';
+import { integratedLoudness, normalizeLoudness } from './loudness';
 import { MasterBus } from './MasterBus';
 import { encodeWav } from './wavEncoder';
 
@@ -16,12 +17,16 @@ export interface ExportOptions {
   /** AI pre-processing results (see AudioTrackChannel.setAiSources). */
   aiBase?: AudioBuffer | null;
   aiClean?: AudioBuffer | null;
+  /** Normalise the result to this integrated loudness (LUFS), peak-limited at −1.5 dBFS. */
+  loudnessLufs?: number | null;
 }
 
 export interface ExportResult {
   blob: Blob;
   durationSec: number;
   peakDb: number;
+  /** Integrated loudness of the exported file (LUFS). */
+  lufs: number;
 }
 
 /** How long the effects ring out after the clip ends (s). */
@@ -74,6 +79,8 @@ export async function renderOffline(clip: AudioBuffer, params: ChainParams, opts
   while (end > latency && Math.abs(L[end - 1]) < threshold && Math.abs(R[end - 1]) < threshold) end--;
   end = Math.min(L.length, end + Math.floor(0.05 * sr));
   const out = [L.slice(latency, end), R.slice(latency, end)];
+  const lufs =
+    opts.loudnessLufs != null ? normalizeLoudness(out, sr, opts.loudnessLufs).lufs : integratedLoudness(out, sr);
 
   let peak = 0;
   for (const ch of out) for (let i = 0; i < ch.length; i++) peak = Math.max(peak, Math.abs(ch[i]));
@@ -83,5 +90,6 @@ export async function renderOffline(clip: AudioBuffer, params: ChainParams, opts
     blob: new Blob([wav], { type: 'audio/wav' }),
     durationSec: out[0].length / sr,
     peakDb: peak > 0 ? 20 * Math.log10(peak) : -Infinity,
+    lufs,
   };
 }

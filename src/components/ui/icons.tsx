@@ -136,3 +136,42 @@ export const AutoTuneIcon = (p: P) => (
     <path d="M3 9c1.5-2 3-2 4.5 0S10.5 11 12 9" opacity="0.55" />
   </svg>
 );
+export const BoltIcon = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M13 2L4.5 13.5H11L10 22l8.5-11.5H12z" />
+  </svg>
+);
+export const ClarityIcon = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M12 3l1.8 4.6L18.5 9l-4.7 1.6L12 15l-1.8-4.4L5.5 9l4.7-1.4z" />
+    <path d="M18.5 15.5l.8 2 2 .7-2 .8-.8 2-.8-2-2-.8 2-.7z" opacity="0.6" />
+    <path d="M5 16.5l.6 1.4 1.4.6-1.4.6L5 20.5l-.6-1.4-1.4-.6 1.4-.6z" opacity="0.45" />
+  </svg>
+);
+export const ToneIcon = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M2 14c2.5 0 3-6 5.5-6S10 18 12.5 18 15 10 17.5 10 20 13 22 13" />
+    <path d="M2 21h20" opacity="0.35" />
+  </svg>
+);
+export const ClockIcon = (p: P) => (
+  <svg {...base(p)}>
+    <circle cx="12" cy="13" r="8" />
+    <path d="M12 9v4l2.5 2.5" />
+    <path d="M9.5 2.5h5" />
+  </svg>
+);
+export const FeatherIcon = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M20.2 3.8c-4.5-.6-9.6 1.6-12 6l-2.7 5.4 3.3 3.3 5.4-2.7c4.4-2.4 6.6-7.5 6-12z" />
+    <path d="M4 20l8.5-8.5" />
+    <path d="M9 15h5" opacity="0.6" />
+  </svg>
+);
+export const NoteIcon = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M9 18V5l11-2v13" />
+    <circle cx="6" cy="18" r="3" />
+    <circle cx="17" cy="16" r="3" />
+  </svg>
+);

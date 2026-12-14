@@ -1,4 +1,4 @@
-import type { ChainParams } from '../../types/audio';
+import type { ChainParams, TimingParams } from '../../types/audio';
 
 export const DEFAULT_BPM = 96;
 
@@ -17,6 +17,8 @@ export const DEFAULT_PARAMS: ChainParams = {
     vibratoCents: 0,
     vibratoHz: 5.5,
   },
+  speech: { enabled: false, semitones: 0, expression: 1, centerMidi: 50 },
+  voice: { enabled: false, bodyDb: 0, mudCutDb: 0, presenceDb: 0, airDb: 0, drive: 0, levelDb: -20 },
   dynamics: {
     enabled: true,
     hpfHz: 100,
@@ -33,4 +35,15 @@ export const DEFAULT_PARAMS: ChainParams = {
   },
   delay: { enabled: true, sync: true, division: '1/8.', timeMs: 320, feedback: 0.32, filterHz: 3500, mix: 0.16 },
   reverb: { enabled: true, decaySec: 1.6, preDelayMs: 25, dampingHz: 5500, lowCutHz: 220, mix: 0.22 },
+};
+
+export const DEFAULT_TIMING: TimingParams = {
+  enabled: false,
+  speed: 1,
+  pauseScale: 1,
+  maxPauseSec: 1.6,
+  minPauseSec: 0.12,
+  trimEdges: true,
+  beatSync: false,
+  beatDivision: 1,
 };

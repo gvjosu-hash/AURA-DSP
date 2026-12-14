@@ -2,7 +2,7 @@
  * AudioTrackChannel — one channel strip of the (future) DAW.
  *
  *   base source (take or AI-isolated voice) ─► baseIn ─┐
- *   AI-cleaned source (DeepFilterNet3) ───────► aiIn ───┴─► input gain ─► [DSPChain: Denoise → Pitch/Auto-Tune →
+ *   AI-cleaned source (DeepFilterNet3) ───────► aiIn ───┴─► input gain ─► [DSPChain: Denoise → Pitch/Auto-Tune → Voice →
  *        Dynamics → Delay → Reverb] ─► fader ─► wet ─┐         └─► input analyser (pre-FX meter)          ├─► output
  *   original take ─► raw tap ─► latency-matched delay ─► dry (A/B "original") ─────────────────────────────┘
  *
@@ -20,6 +20,7 @@ import { measureCompressorLatency } from './compressorLatency';
 import { DenoiseInsert } from './inserts/DenoiseInsert';
 import { DynamicsInsert } from './inserts/DynamicsInsert';
 import { PitchInsert, tuneSettings, type TuneParams } from './inserts/PitchInsert';
+import { VoiceInsert } from './inserts/VoiceInsert';
 import type { DelayInsert } from './inserts/DelayInsert';
 import type { ReverbInsert } from './inserts/ReverbInsert';
 import { dbToGain, setParam } from './paramUtils';
@@ -45,6 +46,8 @@ export class AudioTrackChannel {
   readonly denoise: DenoiseInsert;
   /** Automatic tuner + Auto-Tune (one shared worklet, see tuneSettings). */
   readonly pitch: PitchInsert<TuneParams>;
+  /** Spoken-voice tone shaping (Poeta mode). */
+  readonly voice: VoiceInsert;
   readonly dynamics: DynamicsInsert;
   readonly delay: DelayInsert;
   readonly reverb: ReverbInsert;
@@ -88,12 +91,13 @@ export class AudioTrackChannel {
     this.chain = new DSPChain(ctx);
 
     this.denoise = new DenoiseInsert(ctx, params.denoise, opts.noiseProfile ?? null, opts.report);
-    this.pitch = new PitchInsert(ctx, { pitch: params.pitch, autotune: params.autotune }, opts.report, 'pitch', tuneSettings);
+    this.pitch = new PitchInsert(ctx, { pitch: params.pitch, autotune: params.autotune, speech: params.speech }, opts.report, 'pitch', tuneSettings);
+    this.voice = new VoiceInsert(ctx, params.voice);
     const space = createAdaptiveSpaceInserts(ctx, params, this.bpm);
     this.dynamics = space.dynamics;
     this.delay = space.delay;
     this.reverb = space.reverb;
-    for (const ins of [this.denoise, this.pitch, this.dynamics, this.delay, this.reverb]) this.chain.add(ins);
+    for (const ins of [this.denoise, this.pitch, this.voice, this.dynamics, this.delay, this.reverb]) this.chain.add(ins);
 
     this.input.connect(this.inputAnalyser);
     this.input.connect(this.chain.input);
@@ -195,7 +199,8 @@ export class AudioTrackChannel {
     setParam(this.ctx, this.aiIn.gain, ai ? mix : 0);
     // In IA mode the spectral worklet is bypassed (its latency is kept, so alignment never changes).
     this.denoise.applyParams({ ...p.denoise, enabled: p.denoise.enabled && !ai });
-    this.pitch.applyParams({ pitch: p.pitch, autotune: p.autotune });
+    this.pitch.applyParams({ pitch: p.pitch, autotune: p.autotune, speech: p.speech });
+    this.voice.applyParams(p.voice);
     this.dynamics.applyParams(p.dynamics);
     this.delay.applyParams({ ...p.delay, bpm: this.bpm });
     this.reverb.applyParams(p.reverb);
