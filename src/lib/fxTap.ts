@@ -25,8 +25,9 @@ export function doubleTap(open: string | null, id: string): FxTapResult {
 }
 
 /**
- * Per-target single/double tap discriminator: a single tap is committed only once the double-tap window
- * has passed without a second tap, so a double tap never flashes the panel open first.
+ * Per-target single/double tap discriminator. The single tap is applied IMMEDIATELY (no waiting for the
+ * double-tap window, so the effect responds at once); if a second tap lands inside the window it is
+ * reported as a double tap, and the caller resolves it from the state saved before the first tap.
  */
 export class TapDetector {
   private timers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -45,12 +46,10 @@ export class TapDetector {
       this.onDouble(id);
       return;
     }
+    this.onSingle(id);
     this.timers.set(
       id,
-      setTimeout(() => {
-        this.timers.delete(id);
-        this.onSingle(id);
-      }, this.windowMs),
+      setTimeout(() => this.timers.delete(id), this.windowMs),
     );
   }
 

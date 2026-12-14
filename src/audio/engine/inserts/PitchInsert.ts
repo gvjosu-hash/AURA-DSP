@@ -8,9 +8,19 @@ import {
 } from '../../worklets/pitchProtocol';
 import { BaseInsert } from './BaseInsert';
 
-/** Automatic tuner: key/scale from the analysis, correction amount. */
+/** Automatic tuner: key/scale from the analysis, correction amount. Creative fields are explicitly neutral. */
 export function pitchSettings(p: PitchParams): PitchProcessorSettings {
-  return { enabled: p.enabled, mask: scaleMask(p.key, p.scale), retuneMs: p.retuneMs, amount: p.amount };
+  return {
+    enabled: p.enabled,
+    mask: scaleMask(p.key, p.scale),
+    retuneMs: p.retuneMs,
+    amount: p.amount,
+    humanize: 0,
+    flex: 0,
+    transpose: 0,
+    vibratoCents: 0,
+    vibratoHz: 5.5,
+  };
 }
 
 /** Controllable Auto-Tune: hand-picked notes, humanize, flex-tune, transpose and vibrato. */
@@ -26,6 +36,19 @@ export function autoTuneSettings(p: AutoTuneParams): PitchProcessorSettings {
     vibratoCents: p.vibratoCents,
     vibratoHz: p.vibratoHz,
   };
+}
+
+export interface TuneParams {
+  pitch: PitchParams;
+  autotune: AutoTuneParams;
+}
+
+/**
+ * The automatic tuner and the Auto-Tune share ONE worklet (one latency, one detector): running both in
+ * series would only re-correct an already corrected voice. When the Auto-Tune is on it takes priority.
+ */
+export function tuneSettings(t: TuneParams): PitchProcessorSettings {
+  return t.autotune.enabled ? autoTuneSettings(t.autotune) : pitchSettings(t.pitch);
 }
 
 /**

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { INTENSITY_LABEL, type Intensity } from '../../audio/engine/AdaptiveSpaceChain';
 import { delayTimeSec } from '../../audio/engine/inserts/DelayInsert';
 import { useAnimationFrame } from '../../hooks/useAnimationFrame';
 import { engine } from '../../hooks/useEngine';
@@ -36,6 +37,8 @@ interface FxDef {
 }
 
 interface EffectsRackProps {
+  intensity: Intensity;
+  onIntensity: (level: Intensity) => void;
   params: ChainParams;
   bpm: number;
   onPatch: <K extends FxId>(section: K, patch: Partial<ChainParams[K]>) => void;
@@ -48,7 +51,7 @@ const RING_C = 2 * Math.PI * RING_R;
  * FX rack: one circle per insert, in signal-flow order, in a horizontally swipeable row under the track.
  * Tap grammar (see lib/fxTap.ts): 1 tap activates + opens · tap again closes · 2 taps deactivate.
  */
-export function EffectsRack({ params, bpm, onPatch }: EffectsRackProps) {
+export function EffectsRack({ params, bpm, onPatch, intensity, onIntensity }: EffectsRackProps) {
   const [open, setOpen] = useState<FxId | null>(null);
   const ringRefs = useRef<Partial<Record<FxId, SVGCircleElement | null>>>({});
   const smooth = useRef<Record<FxId, number>>({ denoise: 0, pitch: 0, autotune: 0, dynamics: 0, delay: 0, reverb: 0 });
@@ -57,20 +60,24 @@ export function EffectsRack({ params, bpm, onPatch }: EffectsRackProps) {
   const live = useRef({ open, params, onPatch });
   live.current = { open, params, onPatch };
 
+  // Panel state just before the first tap of a possible double tap (a double tap is resolved from it).
+  const preTap = useRef<Partial<Record<FxId, FxId | null>>>({});
+
   const detector = useMemo(
     () =>
       new TapDetector(
         (id) => {
           const { open: o, params: p, onPatch: patch } = live.current;
           const fx = id as FxId;
+          preTap.current[fx] = o;
           const r = singleTap(o, fx, p[fx].enabled);
           if (r.enable !== undefined) patch(fx, { enabled: r.enable } as Partial<ChainParams[FxId]>);
           setOpen(r.open as FxId | null);
         },
         (id) => {
-          const { open: o, onPatch: patch } = live.current;
+          const { onPatch: patch } = live.current;
           const fx = id as FxId;
-          const r = doubleTap(o, fx);
+          const r = doubleTap(preTap.current[fx] ?? null, fx);
           patch(fx, { enabled: false } as Partial<ChainParams[FxId]>);
           setOpen(r.open as FxId | null);
         },
@@ -85,17 +92,23 @@ export function EffectsRack({ params, bpm, onPatch }: EffectsRackProps) {
     {
       id: 'denoise',
       label: 'Ruido',
-      subtitle: 'Reducción espectral del ruido de fondo',
+      subtitle: params.denoise.mode === 'ia' ? 'Reducción de ruido con IA (DeepFilterNet3)' : 'Reducción espectral del ruido de fondo',
       accent: 'mint',
       icon: <NoiseIcon width={24} height={24} />,
-      value: `−${params.denoise.reductionDb.toFixed(0)} dB`,
-      activity: () => (playing() ? Math.min(1, -engine.denoiseReadout.reductionDb / 15) : 0),
+      value: params.denoise.mode === 'ia' ? `IA ${Math.round(params.denoise.aiMix * 100)}%` : `−${params.denoise.reductionDb.toFixed(0)} dB`,
+      activity: () => {
+        if (!playing()) return 0;
+        if (params.denoise.mode === 'ia' && engine.getSnapshot().ai.denoise.status === 'ready') return params.denoise.aiMix;
+        return Math.min(1, -engine.denoiseReadout.reductionDb / 15);
+      },
       panel: <DenoiseModule bare params={params.denoise} onChange={(p) => onPatch('denoise', p)} />,
     },
     {
       id: 'pitch',
       label: 'Afinación',
-      subtitle: 'YIN + TD-PSOLA en tiempo real',
+      subtitle: params.autotune.enabled
+        ? 'En pausa: el Auto-Tune está activo y tiene prioridad'
+        : 'YIN + TD-PSOLA en tiempo real',
       accent: 'blue',
       icon: <TuneIcon width={24} height={24} />,
       value: `${NOTE_NAMES[params.pitch.key]} ${SCALES[params.pitch.scale].label.split(' ')[0].slice(0, 5)}`,
@@ -173,7 +186,7 @@ export function EffectsRack({ params, bpm, onPatch }: EffectsRackProps) {
   });
 
   const tap = (id: FxId, el: HTMLElement) => {
-    // Tactile "press" feedback right away; the action itself waits for the double-tap window.
+    // Tactile "press" feedback; the action is applied at once (see TapDetector).
     el.animate([{ transform: 'scale(1)' }, { transform: 'scale(0.9)' }, { transform: 'scale(1)' }], {
       duration: 220,
       easing: 'ease-out',
@@ -194,6 +207,50 @@ export function EffectsRack({ params, bpm, onPatch }: EffectsRackProps) {
           <span className="text-aura-text">1 toque</span> activa/abre · <span className="text-aura-text">2 toques</span>{' '}
           desactiva
         </span>
+      </div>
+
+      {/* Intensity: how hard the whole chain works */}
+      <div className="flex items-center gap-3">
+        <span className="aura-label shrink-0">Intensidad</span>
+        <div className="aura-screen flex flex-1 gap-1 rounded-xl p-1" role="radiogroup" aria-label="Intensidad de los efectos">
+          {(Object.keys(INTENSITY_LABEL) as Intensity[]).map((lv, i) => {
+            const active = intensity === lv;
+            return (
+              <button
+                key={lv}
+                type="button"
+                role="radio"
+                aria-checked={active}
+                onClick={() => onIntensity(lv)}
+                className={`flex min-h-9 flex-1 items-center justify-center gap-1.5 rounded-lg text-xs font-semibold transition ${
+                  active ? 'text-white' : 'text-aura-muted hover:text-aura-text'
+                }`}
+                style={
+                  active
+                    ? {
+                        background:
+                          lv === 'potente'
+                            ? 'linear-gradient(180deg, #A78BFA, #7C3AED)'
+                            : 'linear-gradient(180deg, #60A5FA, #2563EB)',
+                        boxShadow: `inset 0 1px 0 rgb(255 255 255 / 0.25), 0 4px 14px -6px ${lv === 'potente' ? '#7C3AED' : '#2563EB'}`,
+                      }
+                    : undefined
+                }
+              >
+                <span className="flex items-end gap-px" aria-hidden>
+                  {[0, 1, 2].map((b) => (
+                    <span
+                      key={b}
+                      className="w-[3px] rounded-sm"
+                      style={{ height: 4 + b * 3, background: b <= i ? 'currentColor' : 'rgb(148 163 184 / 0.3)' }}
+                    />
+                  ))}
+                </span>
+                {INTENSITY_LABEL[lv]}
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {/* Swipeable row of FX circles */}

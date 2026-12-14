@@ -6,6 +6,7 @@
  *   2. createAdaptiveSpaceInserts(): builds the Dynamics → Delay → Reverb inserts for a DSPChain
  */
 import { scaleMask, type ChainParams, type TimbreProfile } from '../../types/audio';
+import { DEFAULT_PARAMS } from './defaults';
 import { DelayInsert } from './inserts/DelayInsert';
 import { DynamicsInsert } from './inserts/DynamicsInsert';
 import { ReverbInsert } from './inserts/ReverbInsert';
@@ -142,6 +143,70 @@ export function computeAdaptiveParams(profile: TimbreProfile, base: ChainParams)
       delay: { ...base.delay, filterHz },
       reverb: { ...base.reverb, decaySec, dampingHz, lowCutHz, preDelayMs },
     },
+  };
+}
+
+// ───────────────────────────── Intensity ─────────────────────────────
+
+export type Intensity = 'sutil' | 'equilibrado' | 'potente';
+
+export const INTENSITY_LABEL: Record<Intensity, string> = {
+  sutil: 'Sutil',
+  equilibrado: 'Equilibrado',
+  potente: 'Potente',
+};
+
+const INTENSITY_K: Record<Intensity, number> = { sutil: 0.7, equilibrado: 1.2, potente: 1.7 };
+
+/**
+ * Scale how hard the chain works (noise reduction, compression, retune speed, space) on top of a freshly
+ * computed parameter set. Fields the adaptive mapping does not compute (mixes, feedback, retune) are scaled
+ * from the reference defaults, so selecting a level twice never compounds.
+ */
+export function applyIntensity(p: ChainParams, level: Intensity, ref: ChainParams = DEFAULT_PARAMS): ChainParams {
+  const k = INTENSITY_K[level];
+  const d = p.dynamics;
+  return {
+    ...p,
+    denoise: {
+      ...p.denoise,
+      reductionDb: round(clamp(p.denoise.reductionDb * k, 4, 36)),
+      sensitivity: round(clamp(p.denoise.sensitivity + (k - 1) * 0.2, 0.2, 0.95), 0.05),
+    },
+    pitch: { ...p.pitch, retuneMs: round(clamp(ref.pitch.retuneMs / k, 0, 100)) },
+    dynamics: {
+      ...d,
+      compRatio: round(clamp(1 + (d.compRatio - 1) * k, 1, 12), 0.1),
+      compThresholdDb: round(clamp(d.compThresholdDb - (k - 1) * 6, -50, 0)),
+      makeupDb: round(clamp(d.makeupDb + (k - 1) * 3, 0, 18), 0.5),
+      deEsserThresholdDb: round(clamp(d.deEsserThresholdDb - (k - 1) * 4, -50, 0)),
+    },
+    delay: {
+      ...p.delay,
+      mix: round(clamp(ref.delay.mix * k, 0, 0.5), 0.01),
+      feedback: round(clamp(ref.delay.feedback * (0.6 + 0.4 * k), 0, 0.7), 0.01),
+    },
+    reverb: {
+      ...p.reverb,
+      mix: round(clamp(ref.reverb.mix * k, 0, 0.6), 0.01),
+      decaySec: round(clamp(p.reverb.decaySec * (0.7 + 0.3 * k), 0.3, 6), 0.05),
+    },
+  };
+}
+
+/** Restore the fields applyIntensity scales to their defaults (re-scaling without an analysed profile). */
+export function resetIntensityFields(p: ChainParams, ref: ChainParams = DEFAULT_PARAMS): ChainParams {
+  return {
+    ...p,
+    denoise: { ...p.denoise, reductionDb: ref.denoise.reductionDb, sensitivity: ref.denoise.sensitivity },
+    dynamics: {
+      ...p.dynamics,
+      compRatio: ref.dynamics.compRatio,
+      compThresholdDb: ref.dynamics.compThresholdDb,
+      makeupDb: ref.dynamics.makeupDb,
+      deEsserThresholdDb: ref.dynamics.deEsserThresholdDb,
+    },
+    reverb: { ...p.reverb, decaySec: ref.reverb.decaySec },
   };
 }
 

@@ -6,6 +6,8 @@
 import type { BitDepth, ChainParams, MonitorMode, PitchReadout, TimbreProfile } from '../../types/audio';
 import type { DenoiseReadout } from '../worklets/denoiseProtocol';
 import { TimbreAnalyzer } from '../analysis/TimbreAnalyzer';
+import { denoiseWithAi, separateVoice, type AiRun } from '../ai/AiProcessor';
+import { deleteModel, downloadModel, isModelReady, type ModelId } from '../ai/modelStore';
 import { AudioTrackChannel } from './AudioTrackChannel';
 import { DEFAULT_BPM, DEFAULT_PARAMS } from './defaults';
 import { MasterBus } from './MasterBus';
@@ -18,6 +20,19 @@ import { downloadBlob } from './wavEncoder';
 
 export type EngineStatus = 'idle' | 'starting' | 'ready' | 'error';
 export type RecordState = 'idle' | 'countin' | 'recording' | 'finishing';
+
+export type ModelStatus = 'checking' | 'absent' | 'downloading' | 'ready' | 'error';
+export type AiJobStatus = 'idle' | 'waiting' | 'running' | 'ready' | 'error';
+
+export interface AiState {
+  models: Record<ModelId, { status: ModelStatus; progress: number }>;
+  /** DeepFilterNet3 pass over the current clip. */
+  denoise: { status: AiJobStatus; progress: number };
+  /** HT-Demucs vocal isolation of the current clip. */
+  separate: { status: AiJobStatus; progress: number; backend?: string };
+  /** The user wants the chain to work on the isolated voice. */
+  isolate: boolean;
+}
 
 export interface EngineSnapshot {
   status: EngineStatus;
@@ -35,6 +50,7 @@ export interface EngineSnapshot {
   sampleRate: number;
   /** A/B monitor: untouched take vs processed chain. */
   monitor: MonitorMode;
+  ai: AiState;
 }
 
 type AudioSessionNavigator = Navigator & { audioSession?: { type: string } };
@@ -83,7 +99,26 @@ export class AudioEngine {
     exporting: false,
     sampleRate: 0,
     monitor: 'processed',
+    ai: {
+      models: { denoise: { status: 'checking', progress: 0 }, separate: { status: 'checking', progress: 0 } },
+      denoise: { status: 'idle', progress: 0 },
+      separate: { status: 'idle', progress: 0 },
+      isolate: false,
+    },
   };
+
+  // ── AI pre-processing state (per clip) ──
+  private vocals: { clip: number; buffer: AudioBuffer } | null = null;
+  private aiClean: { key: string; buffer: AudioBuffer } | null = null;
+  private denoiseRun: { key: string; run: AiRun<{ buffer: AudioBuffer }> } | null = null;
+  private separateRun: { clip: number; run: AiRun<{ buffer: AudioBuffer; backend?: string }> } | null = null;
+  private downloads = new Map<ModelId, AbortController>();
+
+  constructor() {
+    for (const id of ['denoise', 'separate'] as ModelId[]) {
+      void isModelReady(id).then((ok) => this.setModel(id, { status: ok ? 'ready' : 'absent', progress: ok ? 1 : 0 }));
+    }
+  }
 
   // ── Store API (useSyncExternalStore) ──
   subscribe = (cb: () => void): (() => void) => {
@@ -116,8 +151,10 @@ export class AudioEngine {
         this.track = await AudioTrackChannel.create(ctx, this.params, { report: true, bpm: this.bpm, abMonitor: true });
         this.track.output.connect(this.master.input);
         this.track.setMonitor(this.snap.monitor);
-        this.track.pitch.onReadout((r) => Object.assign(this.pitchReadout, r));
-        this.track.autotune.onReadout((r) => Object.assign(this.autotuneReadout, r));
+        this.track.pitch.onReadout((r) => {
+          Object.assign(this.pitchReadout, r);
+          Object.assign(this.autotuneReadout, r);
+        });
         this.track.denoise.onReadout((r) => Object.assign(this.denoiseReadout, r));
         this.transport = new Transport(
           ctx,
@@ -167,6 +204,7 @@ export class AudioEngine {
   async loadBuffer(buffer: AudioBuffer, name: string): Promise<TimbreProfile | null> {
     await this.init();
     this.transport?.stop();
+    this.resetAiForNewClip();
     this.track?.setClip(buffer);
     this.track?.setNoiseProfile(null);
     this.update({
@@ -180,6 +218,7 @@ export class AudioEngine {
       const profile = await this.analyzer.analyze(buffer);
       this.track?.setNoiseProfile(profile.noise);
       this.update({ profile, analyzing: false });
+      this.refreshAi();
       return profile;
     } catch (err) {
       this.update({ analyzing: false, error: err instanceof Error ? err.message : String(err) });
@@ -241,8 +280,189 @@ export class AudioEngine {
 
   // ── Parameters ──
   applyParams(params: ChainParams): void {
+    const prev = this.params.denoise;
     this.params = params;
     this.track?.applyParams(params);
+    const d = params.denoise;
+    if (d.mode !== prev.mode || d.enabled !== prev.enabled) this.refreshAi();
+  }
+
+  // ── AI models & pre-processing ──
+  private setModel(id: ModelId, m: { status: ModelStatus; progress: number }): void {
+    this.update({ ai: { ...this.snap.ai, models: { ...this.snap.ai.models, [id]: m } } });
+  }
+  private setAi(patch: Partial<AiState>): void {
+    this.update({ ai: { ...this.snap.ai, ...patch } });
+  }
+
+  async downloadModel(id: ModelId): Promise<void> {
+    if (this.downloads.has(id) || this.snap.ai.models[id].status === 'ready') return;
+    const ctrl = new AbortController();
+    this.downloads.set(id, ctrl);
+    this.setModel(id, { status: 'downloading', progress: 0 });
+    let last = 0;
+    try {
+      await downloadModel(
+        id,
+        (p) => {
+          if (p - last >= 0.005 || p === 1) {
+            last = p;
+            this.setModel(id, { status: 'downloading', progress: p });
+          }
+        },
+        ctrl.signal,
+      );
+      this.setModel(id, { status: 'ready', progress: 1 });
+      this.refreshAi();
+    } catch (err) {
+      const aborted = err instanceof DOMException && err.name === 'AbortError';
+      this.setModel(id, { status: aborted ? 'absent' : 'error', progress: 0 });
+      if (!aborted) this.update({ error: `No se pudo descargar el modelo: ${err instanceof Error ? err.message : String(err)}` });
+    } finally {
+      this.downloads.delete(id);
+    }
+  }
+
+  cancelDownload(id: ModelId): void {
+    this.downloads.get(id)?.abort();
+  }
+
+  async removeModel(id: ModelId): Promise<void> {
+    await deleteModel(id);
+    this.setModel(id, { status: 'absent', progress: 0 });
+    if (id === 'denoise') {
+      this.denoiseRun?.run.cancel();
+      this.aiClean = null;
+      this.setAi({ denoise: { status: 'idle', progress: 0 } });
+    } else {
+      this.separateRun?.run.cancel();
+      this.vocals = null;
+      this.setAi({ separate: { status: 'idle', progress: 0 } });
+    }
+    this.pushAiSources();
+  }
+
+  /** Work on the AI-isolated voice (HT-Demucs) instead of the full take. */
+  setIsolateVoice(on: boolean): void {
+    if (this.snap.ai.isolate === on) return;
+    this.setAi({ isolate: on });
+    this.refreshAi();
+    void this.reanalyze();
+  }
+
+  private resetAiForNewClip(): void {
+    this.denoiseRun?.run.cancel();
+    this.separateRun?.run.cancel();
+    this.denoiseRun = null;
+    this.separateRun = null;
+    this.vocals = null;
+    this.aiClean = null;
+    this.setAi({ denoise: { status: 'idle', progress: 0 }, separate: { status: 'idle', progress: 0 } });
+  }
+
+  /** The buffer the chain processes: the isolated voice when available and wanted, else the take. */
+  private processingBase(): { buffer: AudioBuffer; key: string } | null {
+    const clip = this.clip;
+    if (!clip) return null;
+    const v = this.snap.ai.isolate && this.vocals?.clip === this.snap.clipVersion ? this.vocals.buffer : null;
+    return { buffer: v ?? clip, key: `${this.snap.clipVersion}:${v ? 'voz' : 'toma'}` };
+  }
+
+  private pushAiSources(): void {
+    const base = this.processingBase();
+    const vocals = base && base.buffer !== this.clip ? base.buffer : null;
+    const clean = base && this.aiClean?.key === base.key ? this.aiClean.buffer : null;
+    const changed = this.track?.setAiSources(vocals, clean) ?? false;
+    // Sources are one-shot: restart in place so the change is heard immediately.
+    if (changed && this.transport?.state === 'playing') this.transport.seek(this.transport.position);
+  }
+
+  /** Start / cancel the AI jobs the current state calls for. */
+  private refreshAi(): void {
+    const clip = this.clip;
+    const ai = this.snap.ai;
+    if (!clip) return;
+    const version = this.snap.clipVersion;
+
+    // 1. Vocal isolation
+    if (ai.isolate && ai.models.separate.status === 'ready' && this.vocals?.clip !== version && this.separateRun?.clip !== version) {
+      this.separateRun?.run.cancel();
+      const run = separateVoice(clip, (p, backend) =>
+        this.setAi({ separate: { status: 'running', progress: p, backend } }),
+      );
+      this.separateRun = { clip: version, run };
+      this.setAi({ separate: { status: 'running', progress: 0 } });
+      run.promise
+        .then(({ buffer, backend }) => {
+          if (this.snap.clipVersion !== version) return;
+          this.vocals = { clip: version, buffer };
+          this.separateRun = null;
+          this.setAi({ separate: { status: 'ready', progress: 1, backend } });
+          this.pushAiSources();
+          this.refreshAi();
+          void this.reanalyze();
+        })
+        .catch((err) => {
+          if (err instanceof DOMException && err.name === 'AbortError') return;
+          this.separateRun = null;
+          this.setAi({ separate: { status: 'error', progress: 0 } });
+          this.update({ error: `Separación de voz fallida: ${err instanceof Error ? err.message : String(err)}` });
+        });
+    }
+
+    // 2. DeepFilterNet3 on the processing base (waits for the isolated voice when it is coming).
+    const d = this.params.denoise;
+    const wantAi = d.enabled && d.mode === 'ia' && ai.models.denoise.status === 'ready';
+    const waitingVoice = ai.isolate && ai.models.separate.status === 'ready' && this.vocals?.clip !== version;
+    const base = this.processingBase();
+    if (!wantAi || !base) {
+      if (this.denoiseRun) {
+        this.denoiseRun.run.cancel();
+        this.denoiseRun = null;
+        this.setAi({ denoise: { status: 'idle', progress: 0 } });
+      }
+    } else if (waitingVoice) {
+      this.setAi({ denoise: { status: 'waiting', progress: 0 } });
+    } else if (this.aiClean?.key !== base.key && this.denoiseRun?.key !== base.key) {
+      this.denoiseRun?.run.cancel();
+      const key = base.key;
+      const run = denoiseWithAi(base.buffer, (p) => this.setAi({ denoise: { status: 'running', progress: p } }));
+      this.denoiseRun = { key, run };
+      this.setAi({ denoise: { status: 'running', progress: 0 } });
+      run.promise
+        .then(({ buffer }) => {
+          if (this.denoiseRun?.key !== key) return;
+          this.denoiseRun = null;
+          this.aiClean = { key, buffer };
+          this.setAi({ denoise: { status: 'ready', progress: 1 } });
+          this.pushAiSources();
+        })
+        .catch((err) => {
+          if (err instanceof DOMException && err.name === 'AbortError') return;
+          this.denoiseRun = null;
+          this.setAi({ denoise: { status: 'error', progress: 0 } });
+          this.update({ error: `Reducción de ruido IA fallida: ${err instanceof Error ? err.message : String(err)}` });
+        });
+    } else if (this.aiClean?.key === base.key && ai.denoise.status !== 'ready') {
+      this.setAi({ denoise: { status: 'ready', progress: 1 } });
+    }
+    this.pushAiSources();
+  }
+
+  /** Re-run the timbre analysis on what the chain processes (isolated voice or take). */
+  private async reanalyze(): Promise<void> {
+    const base = this.processingBase();
+    if (!base) return;
+    const version = this.snap.clipVersion;
+    this.update({ analyzing: true });
+    try {
+      const profile = await this.analyzer.analyze(base.buffer);
+      if (this.snap.clipVersion !== version) return;
+      this.track?.setNoiseProfile(profile.noise);
+      this.update({ profile, analyzing: false });
+    } catch {
+      this.update({ analyzing: false });
+    }
   }
 
   setBpm(bpm: number): void {
@@ -333,6 +553,8 @@ export class AudioEngine {
         bpm: this.bpm,
         sampleRate: 44100,
         noiseProfile: this.snap.profile?.noise ?? null,
+        aiBase: this.exportAiBase(),
+        aiClean: this.exportAiClean(),
       });
       const base = (this.snap.clipName ?? 'aura').replace(/\.[^.]+$/, '');
       downloadBlob(res.blob, `${base}-aura-${bitDepth}bit.wav`);
@@ -343,6 +565,15 @@ export class AudioEngine {
     } finally {
       this.update({ exporting: false });
     }
+  }
+
+  private exportAiBase(): AudioBuffer | null {
+    const base = this.processingBase();
+    return base && base.buffer !== this.clip ? base.buffer : null;
+  }
+  private exportAiClean(): AudioBuffer | null {
+    const base = this.processingBase();
+    return base && this.aiClean?.key === base.key ? this.aiClean.buffer : null;
   }
 
   reportError(message: string): void {

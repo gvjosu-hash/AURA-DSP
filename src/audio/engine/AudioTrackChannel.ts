@@ -1,22 +1,25 @@
 /**
  * AudioTrackChannel — one channel strip of the (future) DAW.
  *
- *   clip source ─┬─► input gain ─► [DSPChain: Denoise → Pitch → Auto-Tune → Dynamics → Delay → Reverb] ─► fader ─► wet ─┐
- *                │       └─► input analyser (pre-FX meter)                                                  ├─► output
- *                └─► raw tap ─► latency-matched delay ─► dry (A/B "original") ──────────────────────────────┘
+ *   base source (take or AI-isolated voice) ─► baseIn ─┐
+ *   AI-cleaned source (DeepFilterNet3) ───────► aiIn ───┴─► input gain ─► [DSPChain: Denoise → Pitch/Auto-Tune →
+ *        Dynamics → Delay → Reverb] ─► fader ─► wet ─┐         └─► input analyser (pre-FX meter)          ├─► output
+ *   original take ─► raw tap ─► latency-matched delay ─► dry (A/B "original") ─────────────────────────────┘
+ *
+ * All sources are started on the same sample, so the AI blend (baseIn/aiIn) is sample-aligned.
  *
  * The raw branch lets the user compare the untouched take against the processed one at any moment,
  * sample-aligned (it is delayed by exactly the chain's fixed latency), with a click-free crossfade.
  * Context-agnostic: real-time AudioContext for monitoring or OfflineAudioContext for export (where the
  * A/B branch is not built).
  */
-import type { AutoTuneParams, ChainParams, MonitorMode, NoiseProfile } from '../../types/audio';
+import type { ChainParams, MonitorMode, NoiseProfile } from '../../types/audio';
 import { createAdaptiveSpaceInserts } from './AdaptiveSpaceChain';
 import { DSPChain } from './DSPChain';
 import { measureCompressorLatency } from './compressorLatency';
 import { DenoiseInsert } from './inserts/DenoiseInsert';
 import { DynamicsInsert } from './inserts/DynamicsInsert';
-import { PitchInsert, autoTuneSettings } from './inserts/PitchInsert';
+import { PitchInsert, tuneSettings, type TuneParams } from './inserts/PitchInsert';
 import type { DelayInsert } from './inserts/DelayInsert';
 import type { ReverbInsert } from './inserts/ReverbInsert';
 import { dbToGain, setParam } from './paramUtils';
@@ -40,8 +43,8 @@ export class AudioTrackChannel {
   readonly inputAnalyser: AnalyserNode;
   readonly chain: DSPChain;
   readonly denoise: DenoiseInsert;
-  readonly pitch: PitchInsert;
-  readonly autotune: PitchInsert<AutoTuneParams>;
+  /** Automatic tuner + Auto-Tune (one shared worklet, see tuneSettings). */
+  readonly pitch: PitchInsert<TuneParams>;
   readonly dynamics: DynamicsInsert;
   readonly delay: DelayInsert;
   readonly reverb: ReverbInsert;
@@ -51,7 +54,13 @@ export class AudioTrackChannel {
   private readonly raw: { tap: GainNode; delay: DelayNode; dry: GainNode } | null = null;
   private _monitor: MonitorMode = 'processed';
   private buffer: AudioBuffer | null = null;
-  private source: AudioBufferSourceNode | null = null;
+  /** Processing base (AI-isolated voice) and AI-cleaned version, both aligned with `buffer`. */
+  private baseBuffer: AudioBuffer | null = null;
+  private aiBuffer: AudioBuffer | null = null;
+  private readonly baseIn: GainNode;
+  private readonly aiIn: GainNode;
+  private sources: AudioBufferSourceNode[] = [];
+  private params: ChainParams;
   private bpm: number;
   private disposed = false;
 
@@ -68,18 +77,23 @@ export class AudioTrackChannel {
     this.fader = ctx.createGain();
     this.wet = ctx.createGain();
     this.output = ctx.createGain();
+    this.baseIn = ctx.createGain();
+    this.aiIn = ctx.createGain();
+    this.aiIn.gain.value = 0;
+    this.baseIn.connect(this.input);
+    this.aiIn.connect(this.input);
+    this.params = params;
     this.inputAnalyser = ctx.createAnalyser();
     this.inputAnalyser.fftSize = 2048;
     this.chain = new DSPChain(ctx);
 
     this.denoise = new DenoiseInsert(ctx, params.denoise, opts.noiseProfile ?? null, opts.report);
-    this.pitch = new PitchInsert(ctx, params.pitch, opts.report);
-    this.autotune = new PitchInsert(ctx, params.autotune, opts.report, 'autotune', autoTuneSettings);
+    this.pitch = new PitchInsert(ctx, { pitch: params.pitch, autotune: params.autotune }, opts.report, 'pitch', tuneSettings);
     const space = createAdaptiveSpaceInserts(ctx, params, this.bpm);
     this.dynamics = space.dynamics;
     this.delay = space.delay;
     this.reverb = space.reverb;
-    for (const ins of [this.denoise, this.pitch, this.autotune, this.dynamics, this.delay, this.reverb]) this.chain.add(ins);
+    for (const ins of [this.denoise, this.pitch, this.dynamics, this.delay, this.reverb]) this.chain.add(ins);
 
     this.input.connect(this.inputAnalyser);
     this.input.connect(this.chain.input);
@@ -104,14 +118,13 @@ export class AudioTrackChannel {
   }
 
   /**
-   * Total fixed processing latency of the strip (samples / seconds): denoise + pitch + auto-tune worklets plus the
+   * Total fixed processing latency of the strip (samples / seconds): denoise + pitch worklets plus the
    * dynamics compressors' look-ahead. Constant whatever is bypassed.
    */
   get latencySamples(): number {
     return (
       this.denoise.latencySamples +
       this.pitch.latencySamples +
-      this.autotune.latencySamples +
       DynamicsInsert.LOOKAHEAD_STAGES * this.compressorLookahead
     );
   }
@@ -139,6 +152,28 @@ export class AudioTrackChannel {
   setClip(buffer: AudioBuffer | null): void {
     this.stopSource();
     this.buffer = buffer;
+    this.baseBuffer = null;
+    this.aiBuffer = null;
+    this.applyParams(this.params);
+  }
+
+  /**
+   * AI pre-processing results for the current clip: `base` replaces the take as the chain's input
+   * (e.g. isolated voice), `ai` is the DeepFilterNet3-cleaned version blended in by `denoise.aiMix`.
+   * Takes effect on the next start (sources are one-shot).
+   */
+  setAiSources(base: AudioBuffer | null, ai: AudioBuffer | null): boolean {
+    const changed = base !== this.baseBuffer || ai !== this.aiBuffer;
+    this.baseBuffer = base;
+    this.aiBuffer = ai;
+    this.applyParams(this.params);
+    return changed;
+  }
+
+  /** True when the AI-cleaned source is driving the chain (spectral denoiser bypassed). */
+  get aiDenoiseActive(): boolean {
+    const d = this.params.denoise;
+    return !!this.aiBuffer && d.enabled && d.mode === 'ia';
   }
 
   setNoiseProfile(profile: NoiseProfile | null): void {
@@ -151,11 +186,16 @@ export class AudioTrackChannel {
   }
 
   applyParams(p: ChainParams): void {
+    this.params = p;
     setParam(this.ctx, this.input.gain, dbToGain(p.inputGainDb));
     setParam(this.ctx, this.fader.gain, dbToGain(p.outputGainDb));
-    this.denoise.applyParams(p.denoise);
-    this.pitch.applyParams(p.pitch);
-    this.autotune.applyParams(p.autotune);
+    const ai = this.aiDenoiseActive;
+    const mix = Math.max(0, Math.min(1, p.denoise.aiMix));
+    setParam(this.ctx, this.baseIn.gain, ai ? 1 - mix : 1);
+    setParam(this.ctx, this.aiIn.gain, ai ? mix : 0);
+    // In IA mode the spectral worklet is bypassed (its latency is kept, so alignment never changes).
+    this.denoise.applyParams({ ...p.denoise, enabled: p.denoise.enabled && !ai });
+    this.pitch.applyParams({ pitch: p.pitch, autotune: p.autotune });
     this.dynamics.applyParams(p.dynamics);
     this.delay.applyParams({ ...p.delay, bpm: this.bpm });
     this.reverb.applyParams(p.reverb);
@@ -165,7 +205,6 @@ export class AudioTrackChannel {
   resetState(): void {
     this.denoise.reset();
     this.pitch.reset();
-    this.autotune.reset();
   }
 
   /**
@@ -175,42 +214,54 @@ export class AudioTrackChannel {
   startSource(when: number, offset: number, loop: boolean): void {
     if (!this.buffer || this.disposed) return;
     this.stopSource();
-    const src = this.ctx.createBufferSource();
-    src.buffer = this.buffer;
-    src.loop = loop;
-    if (loop) {
-      src.loopStart = 0;
-      src.loopEnd = this.buffer.duration;
-    }
-    src.connect(this.input);
-    if (this.raw) src.connect(this.raw.tap);
-    src.onended = () => {
-      src.disconnect();
-      if (this.source === src) this.source = null;
+    const dur = this.buffer.duration;
+    const at = Math.max(0, Math.min(offset, dur - 0.001));
+    const start = (buffer: AudioBuffer, dest: AudioNode[]) => {
+      const src = this.ctx.createBufferSource();
+      src.buffer = buffer;
+      src.loop = loop;
+      if (loop) {
+        src.loopStart = 0;
+        src.loopEnd = dur;
+      }
+      for (const d of dest) src.connect(d);
+      src.onended = () => {
+        src.disconnect();
+        this.sources = this.sources.filter((s) => s !== src);
+      };
+      src.start(when, at);
+      this.sources.push(src);
     };
-    src.start(when, Math.max(0, Math.min(offset, this.buffer.duration - 0.001)));
-    this.source = src;
+    const base = this.baseBuffer ?? this.buffer;
+    if (base === this.buffer && this.raw) start(base, [this.baseIn, this.raw.tap]);
+    else {
+      start(base, [this.baseIn]);
+      if (this.raw) start(this.buffer, [this.raw.tap]);
+    }
+    if (this.aiBuffer) start(this.aiBuffer, [this.aiIn]);
   }
 
   setSourceLoop(loop: boolean): void {
-    if (this.source && this.buffer) {
-      this.source.loop = loop;
-      this.source.loopStart = 0;
-      this.source.loopEnd = this.buffer.duration;
+    if (!this.buffer) return;
+    for (const s of this.sources) {
+      s.loop = loop;
+      s.loopStart = 0;
+      s.loopEnd = this.buffer.duration;
     }
   }
 
   stopSource(): void {
-    const src = this.source;
-    if (!src) return;
-    this.source = null;
-    src.onended = null;
-    try {
-      src.stop();
-    } catch {
-      /* not started */
+    const list = this.sources;
+    this.sources = [];
+    for (const src of list) {
+      src.onended = null;
+      try {
+        src.stop();
+      } catch {
+        /* not started */
+      }
+      src.disconnect();
     }
-    src.disconnect();
   }
 
   dispose(): void {
@@ -218,8 +269,10 @@ export class AudioTrackChannel {
     this.disposed = true;
     this.stopSource();
     this.buffer = null;
+    this.baseBuffer = null;
+    this.aiBuffer = null;
     this.chain.dispose();
-    for (const n of [this.input, this.inputAnalyser, this.fader, this.wet, this.output]) n.disconnect();
+    for (const n of [this.baseIn, this.aiIn, this.input, this.inputAnalyser, this.fader, this.wet, this.output]) n.disconnect();
     if (this.raw) for (const n of Object.values(this.raw)) n.disconnect();
   }
 }

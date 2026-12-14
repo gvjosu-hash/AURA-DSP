@@ -5,6 +5,7 @@ import { engine, useEngineSnapshot } from '../../hooks/useEngine';
 import { formatTime } from '../../lib/music';
 import { Button, ModuleCard, Toggle } from '../ui/controls';
 import { PlayAsButton } from './ABMonitor';
+import { AiJobBar, AiModelPanel } from './AiModelPanel';
 import { MetronomeIcon, MicIcon, SparkIcon, SpinnerIcon, UploadIcon } from '../ui/icons';
 
 const ACCEPT = '.wav,.mp3,.ogg,.m4a,.aac,.flac,.webm,audio/*';
@@ -280,6 +281,52 @@ export function SourcePanel({ bpm, onBpm }: SourcePanelProps) {
             </p>
           </div>
         )}
+
+        {/* AI vocal isolation (HT-Demucs) */}
+        <div className="aura-screen flex flex-col gap-3 rounded-2xl p-3">
+          <div className="flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 text-sm font-semibold">
+                Aislar voz
+                <span className="rounded bg-aura-violet/20 px-1.5 py-px font-mono text-[9px] font-bold tracking-wider text-[#C4B5FD] ring-1 ring-aura-violet/50">
+                  IA
+                </span>
+              </div>
+              <p className="text-[11px] text-aura-muted">Quita la música de fondo y deja solo la voz.</p>
+            </div>
+            <Toggle
+              checked={snap.ai.isolate}
+              onChange={(on) => engine.setIsolateVoice(on)}
+              ariaLabel="Aislar voz con IA"
+              accent="violet"
+            />
+          </div>
+          {snap.ai.isolate && (
+            <AiModelPanel id="separate" accent="violet">
+              {snap.clipName ? (
+                <AiJobBar
+                  status={snap.ai.separate.status}
+                  progress={snap.ai.separate.progress}
+                  accent="violet"
+                  label={
+                    snap.ai.separate.status === 'ready'
+                      ? 'Voz aislada · los efectos trabajan sobre ella'
+                      : snap.ai.separate.status === 'running'
+                        ? `Separando voz (${snap.ai.separate.backend === 'webgpu' ? 'GPU' : 'CPU'})…`
+                        : undefined
+                  }
+                />
+              ) : (
+                <p className="text-xs text-aura-muted">Carga una canción o una toma con música: se aislará la voz.</p>
+              )}
+              {snap.ai.separate.status === 'running' && snap.ai.separate.backend !== 'webgpu' && (
+                <p className="text-[10px] text-aura-muted">
+                  Sin GPU disponible: en CPU tarda unas 2–3 veces la duración del audio. Puedes seguir usando la app.
+                </p>
+              )}
+            </AiModelPanel>
+          )}
+        </div>
       </div>
     </ModuleCard>
   );

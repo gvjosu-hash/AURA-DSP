@@ -12,15 +12,18 @@ interface ToggleProps {
   label?: string;
   accent?: Accent;
   disabled?: boolean;
+  /** Accessible name when there is no visible label. */
+  ariaLabel?: string;
 }
 
-export function Toggle({ checked, onChange, label, accent = 'blue', disabled }: ToggleProps) {
+export function Toggle({ checked, onChange, label, accent = 'blue', disabled, ariaLabel }: ToggleProps) {
   const c = ACCENT_HEX[accent];
   return (
     <button
       type="button"
       role="switch"
       aria-checked={checked}
+      aria-label={ariaLabel}
       disabled={disabled}
       onClick={() => onChange(!checked)}
       className="group inline-flex min-h-9 items-center gap-2.5 text-sm text-aura-text disabled:opacity-40"

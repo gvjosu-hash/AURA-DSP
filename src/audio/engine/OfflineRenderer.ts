@@ -13,6 +13,9 @@ export interface ExportOptions {
   bitDepth: BitDepth;
   bpm: number;
   noiseProfile?: NoiseProfile | null;
+  /** AI pre-processing results (see AudioTrackChannel.setAiSources). */
+  aiBase?: AudioBuffer | null;
+  aiClean?: AudioBuffer | null;
 }
 
 export interface ExportResult {
@@ -52,6 +55,7 @@ export async function renderOffline(clip: AudioBuffer, params: ChainParams, opts
   const latency = track.latencySamples + MasterBus.LOOKAHEAD_STAGES * track.compressorLookahead;
   track.output.connect(master.input);
   track.setClip(clip);
+  track.setAiSources(opts.aiBase ?? null, opts.aiClean ?? null);
   track.startSource(0, 0, false);
 
   let rendered: AudioBuffer;

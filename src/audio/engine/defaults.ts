@@ -5,7 +5,7 @@ export const DEFAULT_BPM = 96;
 export const DEFAULT_PARAMS: ChainParams = {
   inputGainDb: 0,
   outputGainDb: 0,
-  denoise: { enabled: true, reductionDb: 12, sensitivity: 0.5 },
+  denoise: { enabled: true, reductionDb: 12, sensitivity: 0.5, mode: 'espectral', aiMix: 1 },
   pitch: { enabled: true, key: 0, scale: 'major', retuneMs: 25, amount: 1 },
   autotune: {
     enabled: false,

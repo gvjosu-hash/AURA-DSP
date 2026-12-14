@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { computeAdaptiveParams } from './audio/engine/AdaptiveSpaceChain';
+import {
+  INTENSITY_LABEL,
+  applyIntensity,
+  computeAdaptiveParams,
+  resetIntensityFields,
+  type Intensity,
+} from './audio/engine/AdaptiveSpaceChain';
 import { DEFAULT_BPM, DEFAULT_PARAMS } from './audio/engine/defaults';
 import { ABSwitch, PlayAsButton, useTransportShortcuts } from './components/studio/ABMonitor';
 import { EffectsRack } from './components/studio/EffectsRack';
@@ -19,7 +25,10 @@ type Section = 'denoise' | 'pitch' | 'autotune' | 'dynamics' | 'delay' | 'reverb
 
 export default function App() {
   const snap = useEngineSnapshot();
-  const [params, setParams] = useState<ChainParams>(DEFAULT_PARAMS);
+  const [intensity, setIntensity] = useState<Intensity>('equilibrado');
+  const [params, setParams] = useState<ChainParams>(() => applyIntensity(DEFAULT_PARAMS, 'equilibrado'));
+  const intensityRef = useRef(intensity);
+  intensityRef.current = intensity;
   const [bpm, setBpm] = useState(DEFAULT_BPM);
   const [autoAdjust, setAutoAdjust] = useState(true);
   const [rationale, setRationale] = useState<string[]>([]);
@@ -46,8 +55,9 @@ export default function App() {
     const profile = engine.getSnapshot().profile;
     if (!profile) return;
     const res = computeAdaptiveParams(profile, paramsRef.current);
-    setRationale(res.rationale);
-    setParams(res.params);
+    const level = intensityRef.current;
+    setRationale([...res.rationale, `Intensidad ${INTENSITY_LABEL[level]}: escala la limpieza, la compresión y el espacio.`]);
+    setParams(applyIntensity(res.params, level));
   }, []);
 
   // Módulo B → D: auto-adjust the chain whenever a new profile arrives.
@@ -55,6 +65,16 @@ export default function App() {
     if (snap.profile && autoRef.current) applyAdaptive();
     if (!snap.profile) setRationale([]);
   }, [snap.profile, applyAdaptive]);
+
+  const changeIntensity = useCallback(
+    (level: Intensity) => {
+      setIntensity(level);
+      intensityRef.current = level;
+      if (engine.getSnapshot().profile) applyAdaptive();
+      else setParams((prev) => applyIntensity(resetIntensityFields(prev), level));
+    },
+    [applyAdaptive],
+  );
 
   const patch = useCallback(<K extends Section>(section: K, p: Partial<ChainParams[K]>) => {
     setParams((prev) => ({ ...prev, [section]: { ...prev[section], ...p } }));
@@ -111,7 +131,13 @@ export default function App() {
                     className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-aura-border to-transparent"
                     aria-hidden
                   />
-                  <EffectsRack params={params} bpm={bpm} onPatch={patch} />
+                  <EffectsRack
+                    params={params}
+                    bpm={bpm}
+                    onPatch={patch}
+                    intensity={intensity}
+                    onIntensity={changeIntensity}
+                  />
                 </div>
               </div>
             </ModuleCard>

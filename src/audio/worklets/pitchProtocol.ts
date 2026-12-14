@@ -13,7 +13,7 @@ export const PITCH_MAX_F0 = 1000;
  * every PSOLA grain touching an output sample has been overlap-added before that sample is emitted.
  */
 export function pitchLatencySamples(sampleRate: number): number {
-  return Math.max(2048, Math.ceil((2.6 * sampleRate) / PITCH_MIN_F0) + 64);
+  return Math.ceil((2.6 * sampleRate) / PITCH_MIN_F0) + 64;
 }
 
 export interface PitchProcessorSettings {

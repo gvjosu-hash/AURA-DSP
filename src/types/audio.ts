@@ -93,7 +93,13 @@ export interface DenoiseParams {
   reductionDb: number;
   /** 0..1: how aggressively bins are classified as noise (over-subtraction). */
   sensitivity: number;
+  /** 'espectral' = classic worklet · 'ia' = DeepFilterNet3 (downloaded model, pre-processed clip). */
+  mode: DenoiseMode;
+  /** IA mode: blend between the untouched take (0) and the AI-cleaned one (1). Real-time. */
+  aiMix: number;
 }
+
+export type DenoiseMode = 'espectral' | 'ia';
 
 export interface PitchParams {
   enabled: boolean;
